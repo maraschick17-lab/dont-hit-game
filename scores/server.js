@@ -2,6 +2,7 @@ import http from 'node:http';
 import {pathToFileURL} from 'node:url';
 import pg from 'pg';
 import {validStage} from './score-limits.mjs';
+import {publicInitials} from './public-initials.mjs';
 
 const order = 'points DESC, milliseconds ASC, id ASC';
 const origin = 'https://dont-hit-game.onrender.com';
@@ -37,7 +38,7 @@ export async function createBoard(db) {
       if (req.method === 'OPTIONS') return reply(204, {});
       if (req.method === 'GET') {
         const result = await db.query(`SELECT initials, points, milliseconds FROM campaign_scores ORDER BY ${order} LIMIT 25`);
-        return reply(200, result.rows);
+        return reply(200, result.rows.map(row => ({initials:publicInitials(row.initials), points:row.points, milliseconds:row.milliseconds})));
       }
       if (req.method !== 'POST') return reply(405, {});
       if (!req.headers['content-type']?.startsWith('application/json')) return reply(415, {});
