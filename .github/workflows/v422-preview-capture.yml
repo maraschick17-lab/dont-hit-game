@@ -38,6 +38,9 @@ jobs:
             ('                capture("Native earned victory")', '                capture("Native earned victory")\n                Thread.sleep(forTimeInterval: 5)'),
             ('                capture("Native earned Endless Orbit")', '                capture("Native earned Endless Orbit")\n                Thread.sleep(forTimeInterval: 6)'),
           ]
+          # Actual capture showed the connectivity dialog during a stage.
+          # Allow only two real user-visible retries; still require earned completion.
+          edits.append(("                let deadline = Date().addingTimeInterval(70)\n                while Date() < deadline && !next.exists && !crash.exists {\n                    Thread.sleep(forTimeInterval: 0.5)\n                }", "                let deadline = Date().addingTimeInterval(100)\n                var captureReconnects = 0\n                while Date() < deadline && !next.exists && !crash.exists {\n                    if retry.exists {\n                        guard captureReconnects < 2, retry.isEnabled, retry.isHittable else { break }\n                        captureReconnects += 1\n                        print(\"RTO_PREVIEW_RECONNECT|\\(Date().timeIntervalSince1970)|stage \\(stage) retry \\(captureReconnects)\")\n                        retry.tap()\n                        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: \"exists == false\"), object: retry)\n                        guard XCTWaiter.wait(for: [hidden], timeout: 12) == .completed else { break }\n                        print(\"RTO_PREVIEW_RECONNECTED|\\(Date().timeIntervalSince1970)|stage \\(stage)\")\n                    }\n                    Thread.sleep(forTimeInterval: 0.5)\n                }"))
           for old,new in edits:
               assert s.count(old)==1,old
               s=s.replace(old,new)
