@@ -1,5 +1,6 @@
 import UIKit
 import WebKit
+import Network
 #if DEBUG && targetEnvironment(simulator)
 import OSLog
 #endif
@@ -28,10 +29,20 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 }
 
-// Bundle-only WebKit navigation; the native score bridge is the sole network route.
+// Bundle-only WebKit navigation; fixed native score and reachability bridges are the only network routes.
 final class GameController: UIViewController, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, URLSessionTaskDelegate {
     private var web: WKWebView!
     private var gameURL: URL?
+    private let pathMonitor = NWPathMonitor()
+    private let reachabilityURL = URL(string: "https://dont-hit-game.onrender.com/reachability.txt")!
+    private lazy var reachabilitySession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 2.5
+        config.timeoutIntervalForResource = 2.7
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    }()
     private let impact = UIImpactFeedbackGenerator(style: .medium)
 
     private enum ScoreMode: String { case offline, isolated, liveReadOnly, live }
@@ -68,7 +79,8 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     // Only existing local game keys; never includes score submission payloads.
     private static let gameKeys: Set<String> = [
         "dh_bank", "dh_best", "dh_owned", "dh_mute",
-        "rto_endless_records_v1", "rto_endless_unlocked_v1", "rto_campaign_records_v1"
+        "rto_endless_records_v1", "rto_endless_unlocked_v1", "rto_campaign_records_v1",
+        "rto_daily_records_v1", "rto_orbit_livery_v1"
     ]
     private var retentionQA: Bool {
         #if DEBUG && targetEnvironment(simulator)
@@ -115,7 +127,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         if isolatedScores && ProcessInfo.processInfo.arguments.contains("-seed-isolated-valid") {
             fixtureSeed = """
             savePending(JSON.stringify({
-              id:'00000000-0000-4000-8000-000000000001', initials:'QA',
+              id:'00000000-0000-4000-8000-000000000001',
               stages:[0,1,2,3].map(stage => ({stage,score:1500,ms:30000}))
             }));
             """
@@ -148,7 +160,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         (() => {
           // Exact endpoint only; Swift independently enforces the destination and verb.
           const mode = '\(scoreMode.rawValue)';
-          const gameKeys = new Set(['dh_bank','dh_best','dh_owned','dh_mute','rto_endless_records_v1','rto_endless_unlocked_v1','rto_campaign_records_v1']);
+          const gameKeys = new Set(['dh_bank','dh_best','dh_owned','dh_mute','rto_endless_records_v1','rto_endless_unlocked_v1','rto_campaign_records_v1','rto_daily_records_v1','rto_orbit_livery_v1']);
           let gameValues = {};
           try {
             const storedGame = '\(savedGame)';
@@ -190,6 +202,15 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
           const originalFetch = window.fetch.bind(window);
           window.fetch = (input, options) => {
             const value = typeof input === 'string' ? input : input.url;
+            const localMarker = new URL('reachability.txt', location.href);
+            const candidate = new URL(value, location.href);
+            if (candidate.protocol === 'file:' && candidate.pathname === localMarker.pathname && (options?.method || 'GET') === 'GET') {
+              if (options?.signal?.aborted) return Promise.reject(new DOMException('Aborted','AbortError'));
+              return window.webkit.messageHandlers.nativeReachability.postMessage({}).then(ok => {
+                if (options?.signal?.aborted) throw new DOMException('Aborted','AbortError');
+                return new Response(ok ? 'rush-to-orbit-online-v1' : '', {status:ok ? 200 : 503});
+              });
+            }
             if (mode !== 'offline' && value === scoreEndpoint) {
               const method = options?.method || 'GET';
               if (method !== 'GET' && (method !== 'POST' || mode === 'liveReadOnly')) return Promise.reject(new TypeError('Unsupported score method'));
@@ -232,9 +253,79 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         }
         #endif
         config.userContentController.addUserScript(WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+
+        // Bundled native-only information, available without reaching a server.
+        // Keep the public web assets byte-identical and the game engine untouched.
+        let information = #"""
+        (() => {
+          const box = document.getElementById('box');
+          if (!box || document.getElementById('rto-info')) return;
+          const dialog = document.createElement('dialog');
+          dialog.id = 'rto-info';
+          dialog.setAttribute('aria-labelledby','rto-info-title');
+          dialog.style.maxHeight = '80dvh';
+          dialog.style.overscrollBehavior = 'contain';
+          dialog.innerHTML = '<h2 id="rto-info-title"></h2><div id="rto-info-body"></div><button class="alt" type="button" id="rto-info-close">CLOSE INFORMATION</button>';
+          document.body.append(dialog);
+          const title = dialog.querySelector('h2'), body = dialog.querySelector('#rto-info-body');
+          const sections = {
+            'PRIVACY': [
+              'No account is required. Internet is required to start or resume play; the game checks a first-party HTTPS endpoint.',
+              'Settings, unlocks, liveries and personal records are saved on this device. A pending leaderboard submission can remain on the device for retry.',
+              'Posting a standard campaign finish is optional. If you post, your racer initials, random run ID and four stage scores and times are sent to the score service. The public leaderboard shows initials, total points and elapsed time. Do not enter real names or identifying information.',
+              'The score service retains submitted score information for ranking and duplicate prevention. Hosting services process connection information. Deleting the app or clearing local data does not delete a published score.',
+              'This version has no advertising, purchases, third-party analytics SDK or tracking. The published privacy policy and contact for data requests must be finalized before public release.'
+            ],
+            'SUPPORT': [
+              'Connect to Wi-Fi or cellular internet to play. If the game pauses for a connection problem, reconnect and choose Retry Connection.',
+              'If a leaderboard submission fails, retry the saved finish from the leaderboard, or explicitly discard it on this device. Discarding a retry does not delete an already published score.',
+              'For score concerns, record the racer initials, points and elapsed time. For technical issues, record the device model, iOS version, game version and what happened. Never send passwords or payment information.',
+              'A verified public support contact and score-removal process are required before public release.'
+            ]
+          };
+          let opener;
+          function show(name, button) {
+            if (dialog.open || document.querySelector('dialog[open]')) return;
+            opener = button;
+            title.textContent = name === 'PRIVACY' ? 'Privacy' : 'Support';
+            body.replaceChildren(...sections[name].map(value => {
+              const p = document.createElement('p'); p.textContent = value; return p;
+            }));
+            dialog.showModal();
+            dialog.querySelector('#rto-info-close').focus();
+          }
+          dialog.querySelector('#rto-info-close').addEventListener('click', () => dialog.close());
+          dialog.addEventListener('close', () => { if (opener?.isConnected) opener.focus(); });
+          document.addEventListener('keydown', event => {
+            if (dialog.open && [' ','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','a','d'].includes(event.key)) event.stopImmediatePropagation();
+          }, true);
+          function attach() {
+            // Both original home and the home restored from Garage; never gameplay or stage menus.
+            if (!box.querySelector('#play, #go') || box.querySelector('#rto-info-links')) return;
+            const row = document.createElement('div');
+            row.id = 'rto-info-links';
+            row.style.cssText = 'display:flex;gap:8px;margin-top:6px';
+            for (const name of Object.keys(sections)) {
+              const button = document.createElement('button');
+              button.type = 'button'; button.className = 'alt';
+              button.textContent = name;
+              button.style.cssText = 'min-height:44px;padding:8px 4px;margin-top:0;font-size:13px';
+              button.addEventListener('click', () => show(name, button));
+              row.append(button);
+            }
+            box.append(row);
+          }
+          new MutationObserver(attach).observe(box,{childList:true});
+          attach();
+        })();
+        """#
+        config.userContentController.addUserScript(WKUserScript(source: information,
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+
         config.userContentController.add(self, name: "gameHaptic")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "pendingCampaign")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "gameSave")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "nativeReachability")
         if scoreMode != .offline {
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "nativeScore")
         }
@@ -257,6 +348,12 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             return
         }
         gameURL = url
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            if path.status != .satisfied {
+                DispatchQueue.main.async { self?.web.evaluateJavaScript("window.dispatchEvent(new Event('offline'))", completionHandler: nil) }
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "rto.network-path"))
         // Independent network block, in addition to the JS offline adapter.
         let rules = """
         [{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}}]
@@ -277,6 +374,22 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
+        if message.name == "nativeReachability" {
+            guard message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL else {
+                replyHandler(false, nil); return
+            }
+            #if DEBUG && targetEnvironment(simulator)
+            // Default debug launch exercises the offline interlock; retention QA uses real HTTPS.
+            if scoreMode == .offline && !retentionQA { replyHandler(false, nil); return }
+            #endif
+            var request = URLRequest(url: reachabilityURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2.5)
+            request.httpMethod = "GET"
+            reachabilitySession.dataTask(with: request) { data, response, error in
+                let ok = error == nil && (response as? HTTPURLResponse)?.statusCode == 200 && response?.url == self.reachabilityURL && data.map { $0.count <= 128 && String(data: $0, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "rush-to-orbit-online-v1" } == true
+                DispatchQueue.main.async { replyHandler(ok, nil) }
+            }.resume()
+            return
+        }
         if message.name == "gameSave" {
             guard message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL,
                   let payload = message.body as? [String: Any],

@@ -14,6 +14,7 @@ private func openScoreboard(_ app: XCUIApplication, timeout: TimeInterval = 25) 
 
 final class OfflineSmoke: XCTestCase {
     func testBundledGameAndOfflineScoreboard() throws {
+        continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
         let play = app.buttons["LET'S GO"]
@@ -23,18 +24,47 @@ final class OfflineSmoke: XCTestCase {
         capture.lifetime = .keepAlways
         add(capture)
 
-        let scores = app.buttons["GLOBAL LEADERBOARD"]
-        XCTAssertTrue(scores.waitForExistence(timeout: 5))
-        scores.tap()
+        openScoreboard(app)
         let unavailable = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Scores unavailable")).firstMatch
         XCTAssertTrue(unavailable.waitForExistence(timeout: 10), "Offline board must fail honestly")
-        app.buttons["BACK"].tap()
-        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        // A prior real campaign can leave a pending finish, making the modal
+        // taller than the viewport. Exercise real scrolling, not JS dismissal.
+        let back = app.buttons["BACK"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        // WebKit may focus the visible initials input when the dialog opens.
+        // The native keyboard then covers Back even when XCTest reports it
+        // hittable. Dismiss the real keyboard via its accessory Done button.
+        func dismissInitialsKeyboard() {
+            let done = app.toolbars.buttons["Done"].firstMatch
+            if done.exists {
+                XCTAssertTrue(done.isHittable, "Initials keyboard Done must be reachable")
+                done.tap()
+                let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: done)
+                XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 8), .completed, "Initials keyboard must dismiss")
+            }
+        }
+        dismissInitialsKeyboard()
+        if !back.isHittable { app.swipeUp(); dismissInitialsKeyboard() }
+        if !back.isHittable { app.swipeUp(); dismissInitialsKeyboard() }
+        XCTAssertTrue(back.isHittable, "Leaderboard Back must be reachable with a pending finish")
+        back.tap()
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: back)
+        let didClose = XCTWaiter.wait(for: [closed], timeout: 10) == .completed
+        if !didClose { print("Leaderboard Back did not dismiss after touch: \(app.debugDescription)") }
+        XCTAssertTrue(didClose, "Leaderboard must dismiss before gameplay")
+        XCTAssertTrue(play.waitForExistence(timeout: 10))
         play.tap()
         let hud = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "ROAD")).firstMatch
-        XCTAssertTrue(hud.waitForExistence(timeout: 5), "Highway must start from local assets")
+        let retry = app.buttons["RETRY CONNECTION"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10), "Offline gameplay must be blocked")
+        XCTAssertFalse(hud.exists, "Offline start must not enter highway")
+        retry.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertFalse(hud.exists)
+        app.buttons["BACK TO MENU"].tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
         let gameplay = XCTAttachment(screenshot: app.screenshot())
-        gameplay.name = "Native highway (QA)"
+        gameplay.name = "Native offline interlock (QA)"
         gameplay.lifetime = .keepAlways
         add(gameplay)
     }
@@ -64,12 +94,40 @@ final class IsolatedScoreSmoke: XCTestCase {
 
         openBoard("-seed-isolated-valid")
         _ = status("First place is open.")
+        // Exercise the keyboard fix independently of campaign-driver success.
+        // The valid fixture is an unposted finish: initials must be editable.
+        // A previously attempted finish is read-only by design.
+        let initials = app.textFields["Racer initials"]
+        let back = app.buttons["BACK"]
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(initials.waitForExistence(timeout: 5))
+        XCTAssertFalse(keyboard.exists, "Opening the board must not raise the initials keyboard")
+        XCTAssertTrue(initials.isHittable, "Unposted initials must be reachable")
+        initials.tap()
+        let keyboardOpened = keyboard.waitForExistence(timeout: 8)
+        if !keyboardOpened { print("Editable initials did not open keyboard: \(app.debugDescription)") }
+        XCTAssertTrue(keyboardOpened, "Unposted initials must raise the software keyboard")
+        initials.typeText("QA")
+        XCTAssertEqual(initials.value as? String, "QA", "Actual keyboard input must reach the editable field")
+        XCTAssertTrue(back.isHittable)
+        XCTAssertLessThan(back.frame.midY, keyboard.frame.minY)
+        back.tap()
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: back)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed)
+        openScoreboard(app)
+        XCTAssertTrue(app.buttons["POST MY FINISH"].exists, "Closing the board must preserve the pending finish")
+        _ = status("First place is open.")
+        XCTAssertEqual(app.textFields["Racer initials"].value as? String, "QA", "Closing the modal must preserve the unposted initials")
         post()
         _ = status("Your run is saved for another try.")
         app.terminate()
         // No fixture seed on relaunch: the original pending payload must survive.
         openBoard()
         _ = status("Top campaign finishes")
+        let savedInitials = app.textFields["Racer initials"]
+        XCTAssertEqual(savedInitials.value as? String, "QA", "Retry must retain original initials")
+        savedInitials.tap()
+        XCTAssertFalse(keyboard.exists, "Attempted finish must not open an editable keyboard")
         post()
         _ = status("Your global rank: #1")
         XCTAssertFalse(app.buttons["POST MY FINISH"].exists)
@@ -79,6 +137,23 @@ final class IsolatedScoreSmoke: XCTestCase {
         _ = status("Top campaign finishes")
         post()
         _ = status("This finish was rejected.")
+        let discard = app.buttons["DISCARD SAVED FINISH"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 10))
+        if !discard.isHittable { app.swipeUp() }
+        XCTAssertTrue(discard.isHittable)
+        discard.tap()
+        XCTAssertTrue(app.buttons["KEEP SAVED FINISH"].waitForExistence(timeout: 5))
+        app.buttons["KEEP SAVED FINISH"].tap()
+        XCTAssertTrue(app.buttons["POST MY FINISH"].exists, "Cancel must preserve the pending finish")
+        discard.tap()
+        app.buttons["CONFIRM DISCARD SAVED FINISH"].tap()
+        _ = status("Saved retry discarded on this device.")
+        XCTAssertFalse(app.buttons["POST MY FINISH"].exists)
+        Thread.sleep(forTimeInterval: 1)
+        app.terminate()
+        openBoard()
+        _ = status("Top campaign finishes")
+        XCTAssertFalse(app.buttons["POST MY FINISH"].exists, "Native discard must persist after relaunch")
         app.terminate()
     }
 }
@@ -166,8 +241,20 @@ final class NativeCampaignSmoke: XCTestCase {
             var completed = true
             for (stage, label) in ["ROAD", "SEA", "AIR", "SPACE"].enumerated() {
                 let hud = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
-                guard hud.waitForExistence(timeout: 8) else {
-                    lastFailure = "missing stage \(stage) HUD"
+                // Each stage uses the real first-party HTTPS gate. A transient
+                // probe failure must be observable; retry only through its actual
+                // enabled button, exactly as a connected player would.
+                var enteredStage = hud.waitForExistence(timeout: 8)
+                let retry = app.buttons["RETRY CONNECTION"]
+                if retry.exists && retry.isEnabled && retry.isHittable {
+                    print("Native campaign stage \(stage) exposed connectivity retry; UI tree: \(app.debugDescription)")
+                    retry.tap()
+                    enteredStage = hud.waitForExistence(timeout: 8) && !retry.exists
+                }
+                guard enteredStage && !retry.exists else {
+                    lastFailure = "missing stage \(stage) HUD or connectivity gate still visible"
+                    capture("Native campaign missing HUD attempt \(attempt) stage \(stage)")
+                    print("Native campaign transition failure: \(app.debugDescription)")
                     completed = false
                     break
                 }
@@ -196,6 +283,29 @@ final class NativeCampaignSmoke: XCTestCase {
                 XCTAssertGreaterThanOrEqual(duration, 119.6, "All four stages must finish in real game time")
                 XCTAssertTrue(endless.exists, "Victory must earn Endless Orbit")
                 capture("Native earned victory")
+                // A real, unposted finish must not autofocus initials or trap
+                // the player behind the software keyboard. Exercise actual
+                // taps, including Back while the keyboard is still open.
+                let board = app.buttons["POST SCORE / LEADERBOARD"]
+                XCTAssertTrue(board.waitForExistence(timeout: 5))
+                if !board.isHittable { app.swipeUp() }
+                XCTAssertTrue(board.isHittable)
+                board.tap()
+                let back = app.buttons["BACK"]
+                XCTAssertTrue(back.waitForExistence(timeout: 8))
+                let field = app.textFields["Racer initials"]
+                XCTAssertTrue(field.waitForExistence(timeout: 5))
+                let keyboard = app.keyboards.firstMatch
+                XCTAssertFalse(keyboard.exists, "Opening the board must not raise the initials keyboard")
+                field.tap()
+                XCTAssertTrue(keyboard.waitForExistence(timeout: 8), "Tapping initials should raise the keyboard")
+                XCTAssertTrue(back.isHittable, "Back must remain accessible while editing initials")
+                XCTAssertLessThan(back.frame.midY, keyboard.frame.minY, "Back must be above the keyboard")
+                back.tap()
+                let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: back)
+                XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 10), .completed, "Back must close with the keyboard open")
+                XCTAssertTrue(win.waitForExistence(timeout: 5))
+                XCTAssertTrue(board.exists, "Closing must return to the earned victory")
                 print("Native real-duration campaign passed: \(duration) seconds, attempt \(attempt)")
                 Thread.sleep(forTimeInterval: 1)
                 app.terminate()
@@ -221,5 +331,41 @@ final class NativeCampaignSmoke: XCTestCase {
             app.terminate()
         }
         XCTFail(lastFailure)
+    }
+}
+
+
+final class InformationSmoke: XCTestCase {
+    func testPrivacyAndSupportAccessibleOfflineAndAfterGarage() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let play = app.buttons["LET'S GO"]
+        XCTAssertTrue(play.waitForExistence(timeout: 25))
+        let privacy = app.buttons["PRIVACY"]
+        let support = app.buttons["SUPPORT"]
+        func open(_ button: XCUIElement, contains phrase: String) {
+            XCTAssertTrue(button.waitForExistence(timeout: 10))
+            if !button.isHittable { app.swipeUp() }
+            XCTAssertTrue(button.isHittable)
+            button.tap()
+            let close = app.buttons["CLOSE INFORMATION"]
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            let content = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", phrase)).firstMatch
+            XCTAssertTrue(content.waitForExistence(timeout: 5))
+            if !close.isHittable { app.swipeUp() }
+            XCTAssertTrue(close.isHittable)
+            close.tap()
+            XCTAssertFalse(close.exists)
+        }
+        open(privacy, contains: "No account is required")
+        open(support, contains: "Connect to Wi-Fi or cellular internet")
+        app.buttons["GARAGE"].tap()
+        app.buttons["BACK TO GAME"].tap()
+        open(privacy, contains: "No account is required")
+        app.buttons["PLAY"].tap()
+        XCTAssertTrue(app.buttons["RETRY CONNECTION"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["CLOSE INFORMATION"].exists)
+        app.terminate()
     }
 }

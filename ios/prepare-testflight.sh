@@ -13,9 +13,9 @@ sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
 [[ "${sdk%%.*}" -ge 26 ]] || { echo 'iOS SDK 26+ required.' >&2; exit 2; }
 # Keep the vetted native web assets untouched.
 ! grep -Fq '__nativeCampaignQAEnabled' index.html
-grep -Fq 'v4.14' index.html
+grep -Fq 'v4.22' index.html
 mkdir -p ios/App/Web ios/App/Assets.xcassets/AppIcon.appiconset
-cp index.html leaderboard.js manifest.webmanifest icon.svg ios/App/Web/
+cp index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt ios/App/Web/
 python3 - "$icon" "$build" <<'PY'
 import json, pathlib, shutil, struct, sys
 icon = pathlib.Path(sys.argv[1])
@@ -38,17 +38,15 @@ def replace(old,new):
     global s
     assert s.count(old)==1, 'Unexpected project format: '+old
     s=s.replace(old,new)
-replace('CURRENT_PROJECT_VERSION: "2"', 'CURRENT_PROJECT_VERSION: "'+sys.argv[2]+'"')
-replace('      - path: App/AppDelegate.swift','      - path: App/AppDelegate.swift\n      - path: App/Assets.xcassets')
-replace('        TARGETED_DEVICE_FAMILY: "1"','        TARGETED_DEVICE_FAMILY: "1"\n        DEVELOPMENT_TEAM: TFNH5R2U6N\n        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon\n        CODE_SIGN_STYLE: Automatic')
-replace('        CFBundleDisplayName: RUSH TO ORBIT','        CFBundleDisplayName: RUSH TO ORBIT\n        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"\n        CFBundleShortVersionString: "$(MARKETING_VERSION)"')
+replace('CURRENT_PROJECT_VERSION: "5"', 'CURRENT_PROJECT_VERSION: "'+sys.argv[2]+'"')
+replace('        TARGETED_DEVICE_FAMILY: "1"','        TARGETED_DEVICE_FAMILY: "1"\n        DEVELOPMENT_TEAM: TFNH5R2U6N\n        CODE_SIGN_STYLE: Automatic')
 pathlib.Path('ios/project-testflight.yml').write_text(s)
 PY
 (cd ios && xcodegen generate --spec project-testflight.yml)
 # No credentials or provisioning access; unsigned compilation only.
 xcodebuild -project ios/RushToOrbit.xcodeproj -scheme RushToOrbit -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath ios/TestFlightDerivedData CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 app=ios/TestFlightDerivedData/Build/Products/Release-iphoneos/RushToOrbit.app
-for asset in index.html leaderboard.js manifest.webmanifest icon.svg; do
+for asset in index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt; do
   cmp "$asset" "$app/Web/$asset" || { echo "Bundle asset mismatch: $asset" >&2; exit 1; }
 done
 assert_plist() {
@@ -59,7 +57,7 @@ assert_plist() {
 }
 assert_plist CFBundleIdentifier com.maraschick.rushtoorbit
 assert_plist CFBundleVersion "$build"
-assert_plist CFBundleShortVersionString 4.14
+assert_plist CFBundleShortVersionString 4.22
 test -s "$app/Assets.car" || { echo 'Missing compiled asset catalog' >&2; exit 1; }
 test -s "$app/AppIcon60x60@2x.png" || { echo 'Missing compiled iPhone icon' >&2; exit 1; }
 echo 'Unsigned preflight complete; not installable. In owner-authenticated Xcode choose Product > Archive, then Distribute App > TestFlight Internal Only. Never commit generated files or signing assets.'

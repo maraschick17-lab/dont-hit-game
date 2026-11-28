@@ -5,14 +5,15 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "4.14"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "4.22"
+    CURRENT_PROJECT_VERSION: "5"
 targets:
   RushToOrbit:
     type: application
     platform: iOS
     sources:
       - path: App/AppDelegate.swift
+      - path: App/Assets.xcassets
       - path: App/Web
         type: folder
         buildPhase: resources
@@ -20,10 +21,13 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.maraschick.rushtoorbit
         TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: RUSH TO ORBIT
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

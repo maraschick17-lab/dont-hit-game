@@ -1,7 +1,8 @@
-name: Cloud release verification and iOS readiness
+name: v4.22 unsigned native release candidate
 on:
-  push:
-    branches: [engineering/ios-cloud-readiness]
+  pull_request:
+    branches: [main]
+    paths: ['ios/**', '.github/workflows/v422-native-release.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,21 +13,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2e42f9049fc15c711ddafe1004651dc913de5dbf
-      - name: Match deployed v4.14 public assets against release commit
+          ref: 5b4acf4528f8bded657fab2b54e63f38c8423589
+      - name: Match deployed v4.22 public assets against release commit
         shell: bash
         run: |
           set -euo pipefail
-          for asset in index.html leaderboard.js manifest.webmanifest icon.svg; do
+          for asset in index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt; do
             path="$asset"
             if [[ "$asset" == index.html ]]; then path=""; fi
-            curl --fail --silent --show-error --location --retry 3 --max-time 30 "https://dont-hit-game.onrender.com/${path}?release=2e42f9049fc15c711ddafe1004651dc913de5dbf" -o "/tmp/live-$asset"
+            curl --fail --silent --show-error --location --retry 3 --max-time 30 "https://dont-hit-game.onrender.com/${path}?release=5b4acf4528f8bded657fab2b54e63f38c8423589" -o "/tmp/live-$asset"
             cmp "$asset" "/tmp/live-$asset"
             sha256sum "/tmp/live-$asset"
           done
-          grep -Fq 'v4.14' /tmp/live-index.html
+          grep -Fq 'v4.22' /tmp/live-index.html
           grep -Fq '<title>RUSH TO ORBIT</title>' /tmp/live-index.html
-          echo 'Production v4.14 matches all four release assets; GET only.'
+          echo 'Production v4.22 matches all five release assets; GET only.'
+          curl --fail --silent --show-error --max-time 65 https://dont-hit-scores.onrender.com/scores -o /tmp/live-score-read.json
+          python3 -c 'import json; a=json.load(open("/tmp/live-score-read.json")); assert isinstance(a,list) and len(a)<=25 and all(set(r)=={"initials","points","milliseconds"} for r in a); print("Production score GET schema verified, no entries logged")'
   ios-toolchain:
     runs-on: xcode-27
     timeout-minutes: 15
@@ -49,13 +52,38 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify pending score recovery including native storage adapter
+        shell: bash
+        run: node --test tests/leaderboard-recovery.cjs test.cjs
+      - name: Validate draft distribution scripts without executing signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n ios/release/prepare-distribution.sh ios/release/sign-upload-distribution.sh
+          grep -Fq "'testFlightInternalTestingOnly':False" ios/release/sign-upload-distribution.sh
+          grep -Fq 'environment: testflight' ios/release/distribution-upload.yml.template
+          test ! -e ios/release/owner-approved-release-gates.json
+          test ! -e .github/workflows/distribution-upload.yml
       - name: Generate unsigned native project
         shell: bash
         run: |
           set -euo pipefail
           command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           mkdir -p ios/App/Web
-          cp index.html leaderboard.js manifest.webmanifest icon.svg ios/App/Web/
+          cp index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt ios/App/Web/
+          mkdir -p ios/App/Assets.xcassets/AppIcon.appiconset
+          cp ios/approved-app-icon.png ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          python3 - <<'PY'
+          import json, pathlib, struct
+          root=pathlib.Path('ios/App/Assets.xcassets')
+          p=root/'AppIcon.appiconset/AppIcon.png'; d=p.read_bytes()
+          assert d[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>IIBB',d[16:26])==(1024,1024,8,2) and b'tRNS' not in d
+          (root/'Contents.json').write_text(json.dumps({'info':{'author':'xcode','version':1}}))
+          (p.parent/'Contents.json').write_text(json.dumps({'images':[{'filename':'AppIcon.png','idiom':'universal','platform':'ios','size':'1024x1024'}],'info':{'author':'xcode','version':1}}))
+          PY
           cd ios
           xcodegen generate
           /usr/libexec/PlistBuddy -c 'Print :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication:0:UISceneDelegateClassName' App/Info.plist
@@ -64,11 +92,14 @@ jobs:
         run: |
           set -euo pipefail
           xcodebuild -project ios/RushToOrbit.xcodeproj -scheme RushToOrbit -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/DerivedData CODE_SIGNING_ALLOWED=NO build
-      - name: Compile unsigned device Release configuration (not distribution signed)
+      - name: Exercise actual distribution preflight (unsigned, no secrets)
         shell: bash
         run: |
           set -euo pipefail
-          xcodebuild -project ios/RushToOrbit.xcodeproj -scheme RushToOrbit -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath ios/DeviceDerivedData CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          # Deliberately different local marker: never reserved or uploaded to Apple.
+          bash ios/release/prepare-distribution.sh "$PWD/ios/approved-app-icon.png" 500001
+          # Restore the regular simulator project before the native regression suite.
+          (cd ios && xcodegen generate --spec project.yml)
       - name: Preserve unsigned physical-device binary for inspection
         shell: bash
         run: |
@@ -78,7 +109,7 @@ jobs:
         with:
           name: rush-to-orbit-unsigned-device
           path: /tmp/rush-to-orbit-unsigned-device.zip
-          retention-days: 3
+          retention-days: 7
           if-no-files-found: error
       - name: Instrument only simulator QA asset for a real-duration native campaign
         shell: bash
@@ -86,6 +117,11 @@ jobs:
           set -euo pipefail
           release=ios/DeviceDerivedData/Build/Products/Release-iphoneos/RushToOrbit.app/Web/index.html
           cmp index.html "$release"
+          for a in leaderboard.js manifest.webmanifest icon.svg reachability.txt; do cmp "$a" "$(dirname "$release")/$a"; done
+          app="$(dirname "$(dirname "$release")")"
+          test -s "$app/Assets.car"
+          test "$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$app/Info.plist")" = 4.22
+          test "$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$app/Info.plist")" = com.maraschick.rushtoorbit
           ! grep -Fq '__nativeCampaignQAEnabled' "$release"
           node ios/qa/native-campaign-driver.cjs ios/App/Web/index.html
           grep -Fq '__nativeCampaignQAEnabled' ios/App/Web/index.html
@@ -93,7 +129,7 @@ jobs:
       - name: Checkout exact deployed score validator for isolated tests
         uses: actions/checkout@v4
         with:
-          ref: 6436df3282bf0652957fe24de27a136ccc5841b3
+          ref: 4b365da019541a05719aa041b1ec8ed83afce075
           path: ios/qa/score-backend
           persist-credentials: false
       - name: Prepare isolated real HTTP score service
@@ -102,7 +138,7 @@ jobs:
           set -euo pipefail
           cd ios/qa/score-backend/scores
           if [[ -f package-lock.json ]]; then npm ci --ignore-scripts; else npm install --ignore-scripts --no-audit --no-fund; fi
-      - name: Run offline, isolated HTTP and production read-only native UI smoke
+      - name: Run offline interlock, isolated HTTP and production read-only native UI smoke
         shell: bash
         run: |
           set -euo pipefail
@@ -114,14 +150,18 @@ jobs:
           server_pid=$!
           trap 'cat /tmp/rush-isolated-scores.log; kill "$server_pid" 2>/dev/null || true' EXIT
           ready=0
-          for i in {1..20}; do
-            if curl --fail --silent http://127.0.0.1:18081/scores | grep -Fxq '[]'; then ready=1; break; fi
+          echo "Waiting for isolated score service readiness"
+          for i in {1..30}; do
+            if ! kill -0 "$server_pid" 2>/dev/null; then echo "::error::Isolated score server exited before readiness"; exit 1; fi
+            if curl --max-time 2 --fail --silent http://127.0.0.1:18081/scores | grep -Fxq '[]'; then ready=1; break; fi
             sleep 1
           done
-          test "$ready" = 1
+          if [[ "$ready" != 1 ]]; then echo "::error::Isolated score server failed empty-board readiness"; exit 1; fi
+          echo "Isolated score service ready; preparing simulator test"
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" ios/App/Info.plist
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" ios/App/Info.plist
           test_exit=0
+          echo "Starting XCTest; both UI and isolated backend assertions must pass"
           xcodebuild -project ios/RushToOrbit.xcodeproj -scheme RushToOrbit -configuration Debug -destination "platform=iOS Simulator,id=$device" -derivedDataPath ios/DerivedData -resultBundlePath ios/NativeSmoke.xcresult CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO test || test_exit=$?
           # Report bridge receipt and HTTP status/error without logging payloads.
           xcrun simctl spawn "$device" log show --last 25m --style compact --predicate 'subsystem == "com.maraschick.rushtoorbit.qa"' || true
@@ -144,7 +184,7 @@ jobs:
         with:
           name: rush-to-orbit-unsigned-simulator
           path: ios/DerivedData/Build/Products/Debug-iphonesimulator/RushToOrbit.app
-          retention-days: 3
+          retention-days: 7
           if-no-files-found: warn
       - name: Export native failure diagnostics
         if: failure()
@@ -165,5 +205,5 @@ jobs:
             ios/NativeDiagnostics/
             ios/StoreCaptureCandidates/
             /tmp/rush-isolated-scores.log
-          retention-days: 3
+          retention-days: 7
           if-no-files-found: warn

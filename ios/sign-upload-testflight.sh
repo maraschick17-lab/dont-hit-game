@@ -68,8 +68,8 @@ app="$tmp/RushToOrbit.xcarchive/Products/Applications/RushToOrbit.app"
 codesign --verify --deep --strict "$app"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" == com.maraschick.rushtoorbit ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" == "$BUILD_NUMBER" ]]
-[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" == 4.14 ]]
-for asset in index.html leaderboard.js manifest.webmanifest icon.svg; do cmp "$asset" "$app/Web/$asset"; done
+[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" == 4.22 ]]
+for asset in index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt; do cmp "$asset" "$app/Web/$asset"; done
 test -s "$app/Assets.car"
 python3 - "$tmp/export.plist" "$fingerprint" "$profile_name" <<'PY'
 import plistlib,sys
@@ -77,4 +77,4 @@ p={'method':'app-store-connect','destination':'upload','teamID':'TFNH5R2U6N','si
 with open(sys.argv[1],'wb') as f: plistlib.dump(p,f)
 PY
 xcodebuild -exportArchive -archivePath "$tmp/RushToOrbit.xcarchive" -exportPath "$tmp/export" -exportOptionsPlist "$tmp/export.plist" -authenticationKeyPath "$tmp/AuthKey_$ASC_KEY_ID.p8" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" -allowProvisioningUpdates
-echo "Internal-only upload command succeeded for 4.14 ($BUILD_NUMBER). Apple processing and internal group assignment are separate."
+echo "Internal-only upload command succeeded for 4.22 ($BUILD_NUMBER). Apple processing and internal group assignment are separate."

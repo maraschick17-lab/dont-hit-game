@@ -12,30 +12,30 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check standard toolchain and prepare test-only icon
+      - name: Match exact green v4.22 native candidate and unchanged protected workflow
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git hash-object 'index.html')" = '8dd7c6c888550a37b9c3fb442c0f04eaa8fdd27e'
+          test "$(git hash-object 'leaderboard.js')" = 'a9cdfae8f01f9a61b70683bb72dad99a66129937'
+          test "$(git hash-object 'manifest.webmanifest')" = '9e1e0ae74d905ee8f563e3e3d0d6ad97a2875c92'
+          test "$(git hash-object 'icon.svg')" = '950a2845d1238da13f4ec07b7445df9d602830f5'
+          test "$(git hash-object 'reachability.txt')" = 'fa1acc3b51f396f486b9367f6efae512176c81fb'
+          test "$(git hash-object 'ios/App/AppDelegate.swift')" = '4dbe7b8bff0252c91f4519cc6e0dee16787fe2a6'
+          test "$(git hash-object 'ios/project.yml')" = '88372ad75b8ab0b777cb91840f8f8eb60577e954'
+          test "$(git hash-object 'ios/approved-app-icon.png')" = '1ad6e1d3e8fd0f8d74221aff7917037cfd112e31'
+          test "$(git hash-object '.github/workflows/internal-testflight-upload.yml')" = '532172672d53f170ab0b4350c07307a0b62e1f01'
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
-          bash -n ios/prepare-testflight.sh
-          python3 - <<'PY'
-          import struct,zlib,pathlib
-          def chunk(t,d):
-              return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
-          data=b'\x89PNG\r\n\x1a\n'
-          data+=chunk(b'IHDR',struct.pack('>IIBBBBB',1024,1024,8,2,0,0,0))
-          data+=chunk(b'IDAT',zlib.compress((b'\0'+b'\x12\x34\x56'*1024)*1024))
-          data+=chunk(b'IEND',b'')
-          pathlib.Path('/tmp/test-only-icon.png').write_bytes(data)
-          PY
-      - name: Compile non-distributable fixture-icon build
-        run: bash ios/prepare-testflight.sh /tmp/test-only-icon.png 3
+          bash -n ios/prepare-testflight.sh ios/sign-upload-testflight.sh
+          grep -Fq "'testFlightInternalTestingOnly':True" ios/sign-upload-testflight.sh
+      - name: Compile exact approved-icon v4.22 build 5 without signing
+        run: bash ios/prepare-testflight.sh "$PWD/ios/approved-app-icon.png" 5
       - name: Verify Xcode supports internal-only distribution
         shell: bash
         run: |
           set -euo pipefail
           xcodebuild -help > /tmp/xcode-help.txt 2>&1
           grep -F 'testFlightInternalTestingOnly' /tmp/xcode-help.txt
-          echo 'Fixture icon was only for validating the asset pipeline. No upload, no signing, no private artifact.'
+          echo 'Unsigned build 5 only; no signing, no upload, no Apple build number reserved.'
