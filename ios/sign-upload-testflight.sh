@@ -63,18 +63,31 @@ for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Dev
   cp "$tmp/profile.mobileprovision" "$dir/$profile_uuid.mobileprovision"
 done
 rm -f "$tmp/cert.p12" "$tmp/profile.mobileprovision" "$tmp/profile.plist" "$tmp/identities"
-xcodebuild -project ios/RushToOrbit.xcodeproj -scheme RushToOrbit -configuration Release -destination 'generic/platform=iOS' -archivePath "$tmp/RushToOrbit.xcarchive" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$fingerprint" DEVELOPMENT_TEAM=TFNH5R2U6N PROVISIONING_PROFILE_SPECIFIER="$profile_name" archive
+xcodebuild -project ios/RushToOrbit.xcodeproj -scheme RushToOrbit -configuration Release -destination 'generic/platform=iOS' -archivePath "$tmp/RushToOrbit.xcarchive" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$fingerprint" DEVELOPMENT_TEAM=TFNH5R2U6N PROVISIONING_PROFILE_SPECIFIER="$profile_name" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" archive
 app="$tmp/RushToOrbit.xcarchive/Products/Applications/RushToOrbit.app"
 codesign --verify --deep --strict "$app"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" == com.maraschick.rushtoorbit ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" == "$BUILD_NUMBER" ]]
-[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" == 4.22 ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" == 4.23 ]]
 for asset in index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt; do cmp "$asset" "$app/Web/$asset"; done
 test -s "$app/Assets.car"
+python3 - "$app/Info.plist" "$BUILD_NUMBER" <<'PY'
+import plistlib,sys
+p=plistlib.load(open(sys.argv[1],'rb'))
+assert p['CFBundleDisplayName']=='RTO AD QA'
+assert p['CFBundleVersion']==sys.argv[2]
+assert p['GADApplicationIdentifier']=='ca-app-pub-3940256099942544~1458002511'
+assert p['RTOProductionRewardedUnit']=='ca-app-pub-3940256099942544/1712485313'
+assert p['RTOProductionRewardedEnabled'] is False
+assert p['GADDelayAppMeasurementInit'] is True
+assert '8693607094016406' not in repr(p)
+PY
+strings "$app/RushToOrbit" > "$tmp/qa-strings"
+for marker in 'PRIVATE AD QA' 'game-save-physical-ad-qa.json' 'pending-campaign-physical-ad-qa.json'; do grep -Fq "$marker" "$tmp/qa-strings"; done
 python3 - "$tmp/export.plist" "$fingerprint" "$profile_name" <<'PY'
 import plistlib,sys
 p={'method':'app-store-connect','destination':'upload','teamID':'TFNH5R2U6N','signingStyle':'manual','signingCertificate':sys.argv[2],'provisioningProfiles':{'com.maraschick.rushtoorbit':sys.argv[3]},'testFlightInternalTestingOnly':True,'manageAppVersionAndBuildNumber':False,'uploadSymbols':True}
 with open(sys.argv[1],'wb') as f: plistlib.dump(p,f)
 PY
 xcodebuild -exportArchive -archivePath "$tmp/RushToOrbit.xcarchive" -exportPath "$tmp/export" -exportOptionsPlist "$tmp/export.plist" -authenticationKeyPath "$tmp/AuthKey_$ASC_KEY_ID.p8" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" -allowProvisioningUpdates
-echo "Internal-only upload command succeeded for 4.22 ($BUILD_NUMBER). Apple processing and internal group assignment are separate."
+echo "Internal-only physical demo QA upload command succeeded for 4.23 ($BUILD_NUMBER). Apple processing and internal group assignment are separate."

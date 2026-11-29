@@ -44,12 +44,14 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         return URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }()
     private let impact = UIImpactFeedbackGenerator(style: .medium)
+    private let rewardedAds = RewardedAds()
 
     private enum ScoreMode: String { case offline, isolated, liveReadOnly, live }
 
     // Debug fixtures and live read-only QA cannot write production scores.
     // Only a release build on a physical device enables production POST.
     private var scoreMode: ScoreMode {
+        if RewardedAds.physicalQA { return .offline }
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-isolated-scores") { return .isolated }
         if ProcessInfo.processInfo.arguments.contains("-production-score-read-only") { return .liveReadOnly }
@@ -66,6 +68,10 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     // Keep only the pending campaign in a small atomic native file; all other
     // storage keys retain their existing behavior. QA data never shares this file.
     private var pendingURL: URL? {
+        if RewardedAds.physicalQA {
+            return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+                .appendingPathComponent("pending-campaign-physical-ad-qa.json")
+        }
         let name: String
         switch scoreMode {
         case .isolated: name = "pending-campaign-qa.json"
@@ -83,6 +89,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         "rto_daily_records_v1", "rto_orbit_livery_v1"
     ]
     private var retentionQA: Bool {
+        if RewardedAds.physicalQA { return true }
         #if DEBUG && targetEnvironment(simulator)
         return ProcessInfo.processInfo.arguments.contains("-retention-qa")
         #else
@@ -90,7 +97,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         #endif
     }
     private var gameSaveURL: URL? {
-        let name = retentionQA ? "game-save-retention-qa.json" : "game-save-v1.json"
+        let name = RewardedAds.physicalQA ? "game-save-physical-ad-qa.json" : (retentionQA ? "game-save-retention-qa.json" : "game-save-v1.json")
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent(name)
     }
@@ -154,6 +161,10 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             }
         }
         #endif
+        if RewardedAds.physicalQA && gameValues["rto_endless_unlocked_v1"] == nil {
+            // Only the private isolated QA store is seeded; no standard-stage shortcut.
+            try? writeGameValues(["rto_endless_unlocked_v1": "true", "dh_mute": "false"])
+        }
         let savedGame = (try? JSONEncoder().encode(gameValues))?.base64EncodedString() ?? ""
         let savedPending = pendingURL.flatMap { try? Data(contentsOf: $0) }?.base64EncodedString() ?? ""
         let bridge = """
@@ -274,13 +285,13 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
               'Settings, unlocks, liveries and personal records are saved on this device. A pending leaderboard submission can remain on the device for retry.',
               'Posting a standard campaign finish is optional. If you post, your racer initials, random run ID and four stage scores and times are sent to the score service. The public leaderboard shows initials, total points and elapsed time. Do not enter real names or identifying information.',
               'The score service retains submitted score information for ranking and duplicate prevention. Hosting services process connection information. Deleting the app or clearing local data does not delete a published score.',
-              'This version has no advertising, purchases, third-party analytics SDK or tracking. The published privacy policy and contact for data requests must be finalized before public release.'
+              window.rushNativeRewarded ? 'Private advertising QA: optional Google demo advertisements and Google consent tools may process device identifiers, IP-derived location, ad interactions and diagnostics. No production ad requests, purchases or public scores. Privacy choices remain yours. Contact mm17studios@outlook.com.' : 'Production advertisements are disabled in this candidate. See the current published privacy policy for the no-ad web version; the ad-enabled release requires separate disclosures.'
             ],
             'SUPPORT': [
               'Connect to Wi-Fi or cellular internet to play. If the game pauses for a connection problem, reconnect and choose Retry Connection.',
               'If a leaderboard submission fails, retry the saved finish from the leaderboard, or explicitly discard it on this device. Discarding a retry does not delete an already published score.',
               'For score concerns, record the racer initials, points and elapsed time. For technical issues, record the device model, iOS version, game version and what happened. Never send passwords or payment information.',
-              'A verified public support contact and score-removal process are required before public release.'
+              'Contact mm17studios@outlook.com. In private advertising QA, local saves are separate and no scores are posted to the public service.'
             ]
           };
           let opener;
@@ -291,6 +302,11 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             body.replaceChildren(...sections[name].map(value => {
               const p = document.createElement('p'); p.textContent = value; return p;
             }));
+            if(name==='PRIVACY' && window.rushNativeRewarded){
+              const button=document.createElement('button');button.type='button';button.textContent='AD PRIVACY OPTIONS';
+              button.onclick=async()=>{button.disabled=true;try{await window.rushNativeRewarded.privacy()}finally{button.disabled=false}};
+              body.append(button);
+            }
             dialog.showModal();
             dialog.querySelector('#rto-info-close').focus();
           }
@@ -322,6 +338,26 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         config.userContentController.addUserScript(WKUserScript(source: information,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true))
 
+        if RewardedAds.physicalQA {
+            let badge = """
+            (() => { const b = document.createElement('div'); b.textContent = 'PRIVATE AD QA • NO PUBLIC SCORES';
+              b.style.cssText = 'position:fixed;bottom:2px;left:0;right:0;text-align:center;font:10px sans-serif;color:white;background:#222;z-index:99999;pointer-events:none';
+              document.body.append(b); })();
+            """
+            config.userContentController.addUserScript(WKUserScript(source: badge, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
+        if RewardedAds.testEnabled {
+            // Test mode only, isolated saves, no production score POST.
+            let adBridge = """
+            Object.defineProperty(window, 'rushNativeRewarded', {value:Object.freeze({
+              showFuel:()=>window.webkit.messageHandlers.rewardedFuel.postMessage({}),
+              privacy:()=>window.webkit.messageHandlers.rewardedPrivacy.postMessage({})
+            })});
+            """
+            config.userContentController.addUserScript(WKUserScript(source: adBridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rewardedFuel")
+            config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rewardedPrivacy")
+        }
         config.userContentController.add(self, name: "gameHaptic")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "pendingCampaign")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "gameSave")
@@ -374,6 +410,18 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
+        if message.name == "rewardedFuel" || message.name == "rewardedPrivacy" {
+            guard RewardedAds.testEnabled, retentionQA, scoreMode == .offline,
+                  message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL else {
+                replyHandler(false, nil); return
+            }
+            if message.name == "rewardedPrivacy" {
+                rewardedAds.privacy(from: self) { ok in replyHandler(ok, nil) }
+            } else {
+                rewardedAds.show(from: self) { earned in replyHandler(earned, nil) }
+            }
+            return
+        }
         if message.name == "nativeReachability" {
             guard message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL else {
                 replyHandler(false, nil); return

@@ -13,7 +13,7 @@ sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
 [[ "${sdk%%.*}" -ge 26 ]] || { echo 'iOS SDK 26+ required.' >&2; exit 2; }
 # Keep the vetted native web assets untouched.
 ! grep -Fq '__nativeCampaignQAEnabled' index.html
-grep -Fq 'v4.22' index.html
+grep -Fq 'v4.23' index.html
 mkdir -p ios/App/Web ios/App/Assets.xcassets/AppIcon.appiconset
 cp index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt ios/App/Web/
 python3 - "$icon" "$build" <<'PY'
@@ -38,7 +38,7 @@ def replace(old,new):
     global s
     assert s.count(old)==1, 'Unexpected project format: '+old
     s=s.replace(old,new)
-replace('CURRENT_PROJECT_VERSION: "5"', 'CURRENT_PROJECT_VERSION: "'+sys.argv[2]+'"')
+replace('CURRENT_PROJECT_VERSION: "6"', 'CURRENT_PROJECT_VERSION: "'+sys.argv[2]+'"')
 replace('        TARGETED_DEVICE_FAMILY: "1"','        TARGETED_DEVICE_FAMILY: "1"\n        DEVELOPMENT_TEAM: TFNH5R2U6N\n        CODE_SIGN_STYLE: Automatic')
 pathlib.Path('ios/project-distribution.yml').write_text(s)
 PY
@@ -57,7 +57,33 @@ assert_plist() {
 }
 assert_plist CFBundleIdentifier com.maraschick.rushtoorbit
 assert_plist CFBundleVersion "$build"
-assert_plist CFBundleShortVersionString 4.22
+assert_plist CFBundleShortVersionString 4.23
+assert_plist GADApplicationIdentifier 'ca-app-pub-8693607094016406~7461302905'
+assert_plist RTOProductionRewardedUnit 'ca-app-pub-8693607094016406/1602792363'
+# This reviewed candidate must not request production ads. Enabling them
+# requires a separate reviewed implementation, declarations and owner approval.
+assert_plist RTOProductionRewardedEnabled false
+assert_plist GADDelayAppMeasurementInit true
+python3 - "$app" <<'PY'
+import pathlib, plistlib, sys
+app = pathlib.Path(sys.argv[1])
+manifests = sorted(app.rglob('PrivacyInfo.xcprivacy'))
+assert manifests, 'Missing bundled SDK privacy manifests'
+for path in manifests:
+    data = plistlib.loads(path.read_bytes())
+    assert isinstance(data, dict), 'Invalid privacy manifest'
+    print('Privacy manifest:', path.relative_to(app))
+    print('  Tracking declared:', data.get('NSPrivacyTracking', 'unspecified'))
+    for entry in data.get('NSPrivacyCollectedDataTypes', []):
+        print('  Collected:', entry.get('NSPrivacyCollectedDataType'),
+              'linked:', entry.get('NSPrivacyCollectedDataTypeLinked'),
+              'tracking:', entry.get('NSPrivacyCollectedDataTypeTracking'),
+              'purposes:', entry.get('NSPrivacyCollectedDataTypePurposes'))
+    for entry in data.get('NSPrivacyAccessedAPITypes', []):
+        print('  Required reason:', entry.get('NSPrivacyAccessedAPIType'),
+              entry.get('NSPrivacyAccessedAPITypeReasons'))
+# Inventory is evidence for review, not an automatic compliance declaration.
+PY
 test -s "$app/Assets.car" || { echo 'Missing compiled asset catalog' >&2; exit 1; }
 test -s "$app/AppIcon60x60@2x.png" || { echo 'Missing compiled iPhone icon' >&2; exit 1; }
 echo 'Unsigned preflight complete; not installable. In owner-authenticated Xcode choose Product > Archive, then Distribute App > App Store Connect (not Internal Only). Never commit generated files or signing assets.'

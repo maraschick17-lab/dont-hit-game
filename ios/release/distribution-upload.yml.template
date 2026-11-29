@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   internal-upload:
-    if: github.ref == 'refs/heads/engineering/v422-native-release-candidate'
+    if: github.ref == 'refs/heads/engineering/v423-native-rewarded-ads'
     runs-on: xcode-27
     environment: testflight
     timeout-minutes: 30

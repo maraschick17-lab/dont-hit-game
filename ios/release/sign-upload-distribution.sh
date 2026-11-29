@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(git rev-parse --show-toplevel)"
-[[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/engineering/v422-native-release-candidate ]] || { echo 'Refusing non-manual or wrong-branch signing' >&2; exit 2; }
+[[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/engineering/v423-native-rewarded-ads ]] || { echo 'Refusing non-manual or wrong-branch signing' >&2; exit 2; }
 # Refuse to use signing assets until the public policy and support gates are approved.
 test -f ios/release/owner-approved-release-gates.json || { echo 'Release gates not approved' >&2; exit 2; }
 for name in BUILD_NUMBER BUILD_CERTIFICATE_BASE64 P12_PASSWORD BUILD_PROVISION_PROFILE_BASE64 KEYCHAIN_PASSWORD ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY; do
@@ -70,7 +70,7 @@ app="$tmp/RushToOrbit.xcarchive/Products/Applications/RushToOrbit.app"
 codesign --verify --deep --strict "$app"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" == com.maraschick.rushtoorbit ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" == "$BUILD_NUMBER" ]]
-[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" == 4.22 ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" == 4.23 ]]
 for asset in index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt; do cmp "$asset" "$app/Web/$asset"; done
 test -s "$app/Assets.car"
 python3 - "$tmp/export.plist" "$fingerprint" "$profile_name" <<'PY'
@@ -79,4 +79,4 @@ p={'method':'app-store-connect','destination':'upload','teamID':'TFNH5R2U6N','si
 with open(sys.argv[1],'wb') as f: plistlib.dump(p,f)
 PY
 xcodebuild -exportArchive -archivePath "$tmp/RushToOrbit.xcarchive" -exportPath "$tmp/export" -exportOptionsPlist "$tmp/export.plist" -authenticationKeyPath "$tmp/AuthKey_$ASC_KEY_ID.p8" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" -allowProvisioningUpdates
-echo "Distribution-eligible private upload command succeeded for 4.22 ($BUILD_NUMBER). Apple processing and internal group assignment are separate."
+echo "Distribution-eligible private upload command succeeded for 4.23 ($BUILD_NUMBER). Apple processing and internal group assignment are separate."
