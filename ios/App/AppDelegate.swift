@@ -255,9 +255,28 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         """
         #if DEBUG && targetEnvironment(simulator)
         if retentionQA && ProcessInfo.processInfo.arguments.contains("-native-campaign-qa") {
+            config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "qaStartup")
+            let startupTrace = #"""
+            Object.defineProperty(window, '__nativeCampaignQAEnabled', {value:true});
+            (() => {
+              const report = event => window.webkit.messageHandlers.qaStartup.postMessage(event).catch(()=>{});
+              for (const type of ['pointerdown','pointerup','click']) {
+                document.addEventListener(type, e => {
+                  if (e.target instanceof Element && e.target.closest('#play')) report(type);
+                }, true);
+              }
+              window.addEventListener('error', () => report('script-error'));
+              window.addEventListener('unhandledrejection', () => report('promise-error'));
+              document.addEventListener('DOMContentLoaded', () => {
+                report(typeof document.getElementById('play')?.onclick === 'function' ? 'ready-bound' : 'ready-unbound');
+                const gate = document.getElementById('networkGate');
+                if (gate) new MutationObserver(() => report(gate.style.display === 'none' ? 'gate-hidden' : 'gate-visible'))
+                  .observe(gate, {attributes:true,attributeFilter:['style']});
+              }, {once:true});
+            })();
+            """#
             config.userContentController.addUserScript(WKUserScript(
-                source: "Object.defineProperty(window, '__nativeCampaignQAEnabled', {value:true})",
-                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+                source: startupTrace, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         #endif
         config.userContentController.addUserScript(WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -419,6 +438,19 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             }
             return
         }
+        #if DEBUG && targetEnvironment(simulator)
+        if message.name == "qaStartup" {
+            guard retentionQA, ProcessInfo.processInfo.arguments.contains("-native-campaign-qa"),
+                  message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL,
+                  let event = message.body as? String,
+                  ["pointerdown", "pointerup", "click", "script-error", "promise-error", "ready-bound", "ready-unbound", "gate-hidden", "gate-visible"].contains(event) else {
+                replyHandler(nil, "Invalid QA event"); return
+            }
+            Self.qaLog.notice("Campaign startup trace: \(event, privacy: .public)")
+            replyHandler(true, nil)
+            return
+        }
+        #endif
         if message.name == "nativeReachability" {
             guard message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL else {
                 replyHandler(false, nil); return
@@ -431,6 +463,11 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             request.httpMethod = "GET"
             reachabilitySession.dataTask(with: request) { data, response, error in
                 let ok = error == nil && (response as? HTTPURLResponse)?.statusCode == 200 && response?.url == self.reachabilityURL && data.map { $0.count <= 128 && String(data: $0, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "rush-to-orbit-online-v1" } == true
+                #if DEBUG && targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("-native-campaign-qa") {
+                    Self.qaLog.notice("Campaign reachability trace: ok=\(ok, privacy: .public) status=\((response as? HTTPURLResponse)?.statusCode ?? 0, privacy: .public)")
+                }
+                #endif
                 DispatchQueue.main.async { replyHandler(ok, nil) }
             }.resume()
             return
