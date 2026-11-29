@@ -13,21 +13,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 89f1ded2d5cc870f74ba845bf08f0f159e0ee200
+          ref: 92ec3c692b0a825aa13c840ba2b9fc3f8d4e7e0b
       - name: Match deployed v4.23 public assets against release commit
         shell: bash
         run: |
           set -euo pipefail
-          for asset in index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt; do
+          for asset in index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt privacy.html support.html; do
             path="$asset"
             if [[ "$asset" == index.html ]]; then path=""; fi
-            curl --fail --silent --show-error --location --retry 3 --max-time 30 "https://dont-hit-game.onrender.com/${path}?release=89f1ded2d5cc870f74ba845bf08f0f159e0ee200" -o "/tmp/live-$asset"
+            curl --fail --silent --show-error --location --retry 3 --max-time 30 "https://dont-hit-game.onrender.com/${path}?release=92ec3c692b0a825aa13c840ba2b9fc3f8d4e7e0b" -o "/tmp/live-$asset"
             cmp "$asset" "/tmp/live-$asset"
             sha256sum "/tmp/live-$asset"
           done
           grep -Fq 'v4.23' /tmp/live-index.html
           grep -Fq '<title>RUSH TO ORBIT</title>' /tmp/live-index.html
-          echo 'Production v4.23 matches all five release assets; GET only.'
+          echo 'Production v4.23 matches all seven deployed assets; GET only.'
           curl --fail --silent --show-error --max-time 65 https://dont-hit-scores.onrender.com/scores -o /tmp/live-score-read.json
           python3 -c 'import json; a=json.load(open("/tmp/live-score-read.json")); assert isinstance(a,list) and len(a)<=25 and all(set(r)=={"initials","points","milliseconds"} for r in a); print("Production score GET schema verified, no entries logged")'
   ios-toolchain:
@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
       - name: Verify pending score recovery including native storage adapter
         shell: bash
-        run: node --test tests/leaderboard-recovery.cjs test.cjs tests/fuel-feedback.cjs tests/rewarded-fuel.cjs
+        run: node --test tests/leaderboard-recovery.cjs test.cjs tests/fuel-feedback.cjs tests/rewarded-fuel.cjs tests/native-save-layout.cjs
       - name: Validate draft distribution scripts without executing signing
         shell: bash
         run: |
@@ -129,7 +129,7 @@ jobs:
       - name: Checkout exact deployed score validator for isolated tests
         uses: actions/checkout@v4
         with:
-          ref: 4b365da019541a05719aa041b1ec8ed83afce075
+          ref: a6988356e576546063c68524d397cc4c01bd17d0
           path: ios/qa/score-backend
           persist-credentials: false
       - name: Prepare isolated real HTTP score service
