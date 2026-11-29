@@ -73,7 +73,7 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
                 let config = MobileAds.shared.requestConfiguration
                 config.maxAdContentRating = GADMaxAdContentRating.general
                 config.publisherPrivacyPersonalizationState = .disabled
-                MobileAds.shared.start()
+                _ = await MobileAds.shared.start()
                 self.started = true
             }
             do {
