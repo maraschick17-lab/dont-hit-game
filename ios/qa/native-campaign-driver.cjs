@@ -47,5 +47,25 @@ if(window.__nativeCampaignQAEnabled === true){
   },45);
 }
 `;
-fs.writeFileSync(path,html.replace(marker,driver+marker));
+// Only the explicitly enabled, isolated Google demo-ad simulator gets this
+// near-empty-tank fixture. The production orbitStep still performs depletion,
+// finish, ad offer, reward application and assisted resume without alteration.
+// This fixture never invokes a reward callback, replaces SDK transport, or
+// changes a score; the separate uninstrumented Release asset is byte-checked.
+const rewardDriver = `
+if(window.rushNativeRewarded){
+  const rewardFixture = new WeakMap();
+  setInterval(()=>{
+    if(!running || !endless || networkPaused)return;
+    let phase=rewardFixture.get(endless);
+    if(!phase && !endless.assisted && endless.time>=1){
+      rewardFixture.set(endless,{at:endless.time,second:false});
+      fuel=Math.min(fuel,.2);
+    }else if(phase && endless.assisted && !phase.second && endless.time>=phase.at+1.2){
+      phase.second=true;fuel=Math.min(fuel,.2);
+    }
+  },50);
+}
+`;
+fs.writeFileSync(path,html.replace(marker,driver+rewardDriver+marker));
 console.log('Native simulator driver inserted; Release asset untouched.');

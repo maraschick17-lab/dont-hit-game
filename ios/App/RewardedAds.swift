@@ -1,4 +1,5 @@
 import UIKit
+import OSLog
 import GoogleMobileAds
 import UserMessagingPlatform
 
@@ -17,6 +18,7 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
         #endif
     }
     private static let demoUnit = "ca-app-pub-3940256099942544/1712485313"
+    private let qaLog = Logger(subsystem: "com.maraschick.rushtoorbit.qa", category: "rewarded-demo")
     private var pending: ((Bool) -> Void)?
     private var ad: RewardedAd?
     private var earned = false
@@ -38,6 +40,7 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
                 consentRefreshed = true
             } catch { return false }
         }
+        qaLog.notice("Demo UMP consent checked; canRequestAds=\(ConsentInformation.shared.canRequestAds, privacy: .public)")
         return ConsentInformation.shared.canRequestAds
     }
 
@@ -80,17 +83,23 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
                 let ad = try await RewardedAd.load(with: Self.demoUnit, request: Request())
                 guard self.pending != nil, controller.viewIfLoaded?.window != nil,
                       controller.presentedViewController == nil else { self.finish(false); return }
+                self.qaLog.notice("Google demo rewarded ad loaded")
                 self.ad = ad
                 ad.fullScreenContentDelegate = self
                 ad.present(from: controller) { [weak self] in
                     // The real SDK's earned-reward callback is the only grant path.
                     self?.earned = true
+                    self?.qaLog.notice("Google demo SDK earned-reward callback")
                 }
-            } catch { self.finish(false) }
+            } catch { self.qaLog.notice("Google demo ad load failed"); self.finish(false) }
         }
     }
 
-    func adDidDismissFullScreenContent(_ ad: FullScreenPresentingAd) { finish(earned) }
+    func adWillPresentFullScreenContent(_ ad: FullScreenPresentingAd) { qaLog.notice("Google demo ad will present") }
+    func adDidDismissFullScreenContent(_ ad: FullScreenPresentingAd) {
+        qaLog.notice("Google demo ad dismissed; earned=\(self.earned, privacy: .public)")
+        finish(earned)
+    }
     func ad(_ ad: FullScreenPresentingAd, didFailToPresentFullScreenContentWithError error: Error) { finish(false) }
     private func finish(_ success: Bool) {
         let callback = pending
