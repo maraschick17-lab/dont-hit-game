@@ -20,3 +20,21 @@ Official references:
 ## QA evidence required
 
 The native demo test starts from an isolated local unlock and a simulator-only near-empty tank fixture. Production HTML and the real reward transport stay unchanged. The test only accepts the SDK reward after actual presentation/dismissal; no-fill and consent failures fail the test. Capture actual demo creative, earned-reward UI, explicit resume, second depletion with no second offer and unchanged unassisted personal record. Early close, UMP consent denial/required form, offline/no-fill, physical device and production-vs-beta activation gates remain separate checks. Never automate clicks on ad content, advertiser calls to action or production units.
+
+## Nov 29 release review addendum — unresolved gates
+
+The exact fdf243bd candidate is pinned to Google Mobile Ads 13.13.0 and UMP 3.1.0. Google’s disclosure guide describes 13.12.0; compare the actual 13.13.0 bundled privacy manifests and behavior rather than treating the guide alone as proof. Google documents crash diagnostics, performance data, device IDs, advertising data, coarse location (including IP-derived location), and product interactions. The unsigned distribution preflight inventories these declarations. Confirm linked/tracking classifications, purposes, required-reason APIs, SKAdNetwork IDs and export compliance before entering final answers. Do not mark encryption exempt from the older no-ad build alone.
+
+Google recommends requesting current consent information each app launch, exposing privacy options when required, and checking canRequestAds before any ad request. The current simulator-only implementation refreshes on first opt-in/privacy access, not at launch; the production implementation must explicitly address launch-time refresh without forcing an ad view. Its general-rated ads and disabled personalization are not equivalent to age treatment: UMP under-age parameters and Mobile Ads restricted treatment must be considered separately for a mixed-age audience. Confirm the policy/configuration with Dot; no birthdate or identity collection should be introduced by default. The published web policy remains accurate for the no-ad site. Update the public and in-app native policy before enabling production ads. Do not claim that declining consent disables all data collection.
+
+Google documents that its own earned callback precedes its full-screen dismissal callback. The existing code records the earned callback and waits for dismissal before returning to the game. Earlier provider-modal behavior remains unresolved. Run 46250674795 failed at the earlier fuel-offer entry point (and a relaunch/process-ID failure in RetentionSmoke), so it is not new evidence of the consent/dismissal issue. Preserve reward and single-resume assertions and collect a failure screenshot, actual connection state, and SDK event sequence; do not infer an earned reward from a timed delay or forcibly close a privacy form. Actual physical-device test mode, early dismissal/no-fill/refusal, and production activation gate still need evidence.
+
+Store and ad readiness sequence: owner-reviewed release-eligible archive, private final device QA, approved App Store declarations and submission, public listing, link to existing AdMob iOS app, publish and verify the exact account-provided app-ads.txt record on the developer website, then Google readiness review and separate authorization to enable live ads. No live requests from automated tests or TestFlight. The draft signing workflow stays inactive; the branch/version checks must match this candidate, the owner gate file must remain absent until approved, and the protected testflight review is mandatory. Current Apple minimum is iOS 26 SDK/Xcode 26 since April 28, 2026; SDK 27 becomes minimum in April 2027. The tested Xcode 27 toolchain is appropriate if the actual release build uses a distribution-eligible non-beta version.
+
+Additional official references (checked Nov 29):
+- https://developer.apple.com/app-store/submitting/
+- https://developer.apple.com/news/upcoming-requirements/?id=04282026a
+- https://developers.google.com/admob/ios/privacy/gdpr
+- https://developers.google.com/admob/ios/targeting
+- https://support.google.com/admob/answer/14538460
+- https://support.google.com/admob/answer/9989980
