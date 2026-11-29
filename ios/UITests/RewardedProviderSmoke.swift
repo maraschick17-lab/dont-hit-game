@@ -43,9 +43,12 @@ final class RewardedProviderSmoke: XCTestCase {
         var captured = false
         var closeAttempts = 0
         var lastClose = Date.distantPast
-        var preferenceSaved = false
+        var preferenceAttempts = 0
+        var lastPreferenceAttempt = Date.distantPast
         let preferences = app.staticTexts["My data preferences"]
-        let optOut = app.staticTexts["Don't sell or share my data"]
+        // The provider's accessibility tree exposes the radio's selected state
+        // on its Other container, not on the nested static text.
+        let optOutRows = app.otherElements.matching(NSPredicate(format: "label BEGINSWITH %@", "Don't sell or share my data"))
         let savePreferences = app.buttons["Save and close"]
         while Date() < deadline && !resume.exists && !noReward.exists {
             if !captured && (!loading.exists || close.exists) {
@@ -56,12 +59,25 @@ final class RewardedProviderSmoke: XCTestCase {
             // Explicitly choose the privacy-preserving option on this QA device.
             // Do not dismiss blindly, grant consent, or tap advertiser links.
             if preferences.exists && preferences.isHittable {
-                if !preferenceSaved && optOut.exists && optOut.isHittable
-                    && savePreferences.exists && savePreferences.isHittable {
-                    optOut.tap()
-                    capture("QA Google data preferences opt-out")
-                    savePreferences.tap()
-                    preferenceSaved = true
+                if preferenceAttempts < 4 && Date().timeIntervalSince(lastPreferenceAttempt) >= 5,
+                   let row = optOutRows.allElementsBoundByIndex.first(where: {
+                       $0.exists && $0.isHittable && ["0", "1"].contains(String(describing: $0.value ?? ""))
+                   }), savePreferences.exists && savePreferences.isHittable {
+                    preferenceAttempts += 1
+                    lastPreferenceAttempt = Date()
+                    // Tap only the identified privacy radio, not the ad behind it.
+                    // Its leading control lies inside the exposed row bounds.
+                    if String(describing: row.value ?? "") != "1" {
+                        row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.12)).tap()
+                    }
+                    // Saving a tap attempt is not proof of an opt-out. Require
+                    // the provider's selected state before pressing Save.
+                    if row.exists && String(describing: row.value ?? "") == "1" {
+                        capture("QA Google data preferences selected opt-out")
+                        savePreferences.tap()
+                    }
+                    // If the dialog remains open, re-check its live state on
+                    // the next bounded attempt instead of permanently latching.
                 }
             } else if Date().timeIntervalSince(start) >= 45
                 && Date().timeIntervalSince(lastClose) >= 5 && closeAttempts < 3 {
