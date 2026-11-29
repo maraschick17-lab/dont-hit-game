@@ -13,7 +13,7 @@ sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
 [[ "${sdk%%.*}" -ge 26 ]] || { echo 'iOS SDK 26+ required.' >&2; exit 2; }
 # Keep the vetted native web assets untouched.
 ! grep -Fq '__nativeCampaignQAEnabled' index.html
-grep -Fq 'v4.22' index.html
+grep -Fq 'v4.23' index.html
 mkdir -p ios/App/Web ios/App/Assets.xcassets/AppIcon.appiconset
 cp index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt ios/App/Web/
 python3 - "$icon" "$build" <<'PY'
@@ -38,7 +38,7 @@ def replace(old,new):
     global s
     assert s.count(old)==1, 'Unexpected project format: '+old
     s=s.replace(old,new)
-replace('CURRENT_PROJECT_VERSION: "5"', 'CURRENT_PROJECT_VERSION: "'+sys.argv[2]+'"')
+replace('CURRENT_PROJECT_VERSION: "6"', 'CURRENT_PROJECT_VERSION: "'+sys.argv[2]+'"')
 replace('        TARGETED_DEVICE_FAMILY: "1"','        TARGETED_DEVICE_FAMILY: "1"\n        DEVELOPMENT_TEAM: TFNH5R2U6N\n        CODE_SIGN_STYLE: Automatic')
 pathlib.Path('ios/project-distribution.yml').write_text(s)
 PY
@@ -57,7 +57,7 @@ assert_plist() {
 }
 assert_plist CFBundleIdentifier com.maraschick.rushtoorbit
 assert_plist CFBundleVersion "$build"
-assert_plist CFBundleShortVersionString 4.22
+assert_plist CFBundleShortVersionString 4.23
 test -s "$app/Assets.car" || { echo 'Missing compiled asset catalog' >&2; exit 1; }
 test -s "$app/AppIcon60x60@2x.png" || { echo 'Missing compiled iPhone icon' >&2; exit 1; }
 echo 'Unsigned preflight complete; not installable. In owner-authenticated Xcode choose Product > Archive, then Distribute App > App Store Connect (not Internal Only). Never commit generated files or signing assets.'

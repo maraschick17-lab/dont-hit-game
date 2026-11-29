@@ -44,6 +44,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         return URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }()
     private let impact = UIImpactFeedbackGenerator(style: .medium)
+    private let rewardedAds = RewardedAds()
 
     private enum ScoreMode: String { case offline, isolated, liveReadOnly, live }
 
@@ -291,6 +292,11 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             body.replaceChildren(...sections[name].map(value => {
               const p = document.createElement('p'); p.textContent = value; return p;
             }));
+            if(name==='PRIVACY' && window.rushNativeRewarded){
+              const button=document.createElement('button');button.type='button';button.textContent='AD PRIVACY OPTIONS';
+              button.onclick=async()=>{button.disabled=true;try{await window.rushNativeRewarded.privacy()}finally{button.disabled=false}};
+              body.append(button);
+            }
             dialog.showModal();
             dialog.querySelector('#rto-info-close').focus();
           }
@@ -322,6 +328,18 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         config.userContentController.addUserScript(WKUserScript(source: information,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true))
 
+        if RewardedAds.testEnabled {
+            // Test mode only, isolated saves, no production score POST.
+            let adBridge = """
+            Object.defineProperty(window, 'rushNativeRewarded', {value:Object.freeze({
+              showFuel:()=>window.webkit.messageHandlers.rewardedFuel.postMessage({}),
+              privacy:()=>window.webkit.messageHandlers.rewardedPrivacy.postMessage({})
+            })});
+            """
+            config.userContentController.addUserScript(WKUserScript(source: adBridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rewardedFuel")
+            config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rewardedPrivacy")
+        }
         config.userContentController.add(self, name: "gameHaptic")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "pendingCampaign")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "gameSave")
@@ -374,6 +392,18 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
+        if message.name == "rewardedFuel" || message.name == "rewardedPrivacy" {
+            guard RewardedAds.testEnabled, retentionQA, scoreMode == .offline,
+                  message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL else {
+                replyHandler(false, nil); return
+            }
+            if message.name == "rewardedPrivacy" {
+                rewardedAds.privacy(from: self) { ok in replyHandler(ok, nil) }
+            } else {
+                rewardedAds.show(from: self) { earned in replyHandler(earned, nil) }
+            }
+            return
+        }
         if message.name == "nativeReachability" {
             guard message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL else {
                 replyHandler(false, nil); return

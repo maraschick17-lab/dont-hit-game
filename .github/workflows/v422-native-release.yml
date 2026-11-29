@@ -1,4 +1,4 @@
-name: v4.22 unsigned native release candidate
+name: v4.23 unsigned native release candidate
 on:
   pull_request:
     branches: [main]
@@ -13,21 +13,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 5b4acf4528f8bded657fab2b54e63f38c8423589
-      - name: Match deployed v4.22 public assets against release commit
+          ref: 89f1ded2d5cc870f74ba845bf08f0f159e0ee200
+      - name: Match deployed v4.23 public assets against release commit
         shell: bash
         run: |
           set -euo pipefail
           for asset in index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt; do
             path="$asset"
             if [[ "$asset" == index.html ]]; then path=""; fi
-            curl --fail --silent --show-error --location --retry 3 --max-time 30 "https://dont-hit-game.onrender.com/${path}?release=5b4acf4528f8bded657fab2b54e63f38c8423589" -o "/tmp/live-$asset"
+            curl --fail --silent --show-error --location --retry 3 --max-time 30 "https://dont-hit-game.onrender.com/${path}?release=89f1ded2d5cc870f74ba845bf08f0f159e0ee200" -o "/tmp/live-$asset"
             cmp "$asset" "/tmp/live-$asset"
             sha256sum "/tmp/live-$asset"
           done
-          grep -Fq 'v4.22' /tmp/live-index.html
+          grep -Fq 'v4.23' /tmp/live-index.html
           grep -Fq '<title>RUSH TO ORBIT</title>' /tmp/live-index.html
-          echo 'Production v4.22 matches all five release assets; GET only.'
+          echo 'Production v4.23 matches all five release assets; GET only.'
           curl --fail --silent --show-error --max-time 65 https://dont-hit-scores.onrender.com/scores -o /tmp/live-score-read.json
           python3 -c 'import json; a=json.load(open("/tmp/live-score-read.json")); assert isinstance(a,list) and len(a)<=25 and all(set(r)=={"initials","points","milliseconds"} for r in a); print("Production score GET schema verified, no entries logged")'
   ios-toolchain:
@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
       - name: Verify pending score recovery including native storage adapter
         shell: bash
-        run: node --test tests/leaderboard-recovery.cjs test.cjs
+        run: node --test tests/leaderboard-recovery.cjs test.cjs tests/fuel-feedback.cjs tests/rewarded-fuel.cjs
       - name: Validate draft distribution scripts without executing signing
         shell: bash
         run: |
@@ -120,7 +120,7 @@ jobs:
           for a in leaderboard.js manifest.webmanifest icon.svg reachability.txt; do cmp "$a" "$(dirname "$release")/$a"; done
           app="$(dirname "$(dirname "$release")")"
           test -s "$app/Assets.car"
-          test "$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$app/Info.plist")" = 4.22
+          test "$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$app/Info.plist")" = 4.23
           test "$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$app/Info.plist")" = com.maraschick.rushtoorbit
           ! grep -Fq '__nativeCampaignQAEnabled' "$release"
           node ios/qa/native-campaign-driver.cjs ios/App/Web/index.html
