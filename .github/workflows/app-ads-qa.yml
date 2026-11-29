@@ -1,0 +1,46 @@
+name: Verify AdMob seller file
+on:
+  pull_request:
+    branches: [main]
+    paths: ['app-ads.txt', '.github/workflows/app-ads-qa.yml']
+  push:
+    branches: [main]
+    paths: ['app-ads.txt', '.github/workflows/app-ads-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  seller-file:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate exact publisher record and root HTTP delivery locally
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'google.com, pub-8693607094016406, DIRECT, f08c47fec0942fa0' > /tmp/expected-app-ads.txt
+          cmp app-ads.txt /tmp/expected-app-ads.txt
+          python3 -m http.server 4173 --bind 127.0.0.1 > /tmp/static-test.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 5 --retry-connrefused --max-time 5 http://127.0.0.1:4173/app-ads.txt -o /tmp/local-app-ads.txt
+          cmp /tmp/expected-app-ads.txt /tmp/local-app-ads.txt
+      - name: Verify actual public seller file after deployment
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          url='https://dont-hit-game.onrender.com/app-ads.txt'
+          for attempt in {1..15}; do
+            if curl --fail --silent --show-error --max-time 10 -H 'Cache-Control: no-cache' "$url" -o /tmp/live-app-ads.txt && cmp -s /tmp/expected-app-ads.txt /tmp/live-app-ads.txt; then
+              sha256sum /tmp/live-app-ads.txt
+              echo 'Exact seller record served publicly. No ads requested.'
+              exit 0
+            fi
+            sleep 8
+          done
+          echo '::error::Render did not serve the exact publisher record'
+          exit 1
