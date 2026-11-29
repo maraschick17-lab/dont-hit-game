@@ -38,3 +38,7 @@ Additional official references (checked Nov 29):
 - https://developers.google.com/admob/ios/targeting
 - https://support.google.com/admob/answer/14538460
 - https://support.google.com/admob/answer/9989980
+
+## Production-gate candidate — Nov 29
+
+The isolated release candidate now requires the owner-approved binary flag (still false), a verified StoreKit AppTransaction for the production environment and exact app/bundle identifiers, and an exact uncached first-party HTTPS activation marker. The marker defaults to disabled; missing or malformed responses fail closed. Debug, simulator, sandbox/TestFlight, and unverified transactions cannot request the production unit. The application checks the marker again immediately before ad requests. Launch consent refresh occurs only for an authorized production installation; required forms are deferred to explicit ad/privacy actions to avoid interrupting gameplay. A proposed conservative all-player child-protective treatment sets both UMP under-age and Google Mobile Ads age restriction, with personalization disabled and SDK coarse-location collection disabled. This is a proposal for Dot's policy/configuration review, not an assertion of player age or a completed compliance declaration. Test demo behavior remains separate; no real requests, activation, signing or public submission authorized. Validate actual compiled SDK API, production/sandbox decisions, privacy options, and physical device ad lifecycle before release.
