@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/leaderboard-recovery.cjs test.cjs tests/moving-traffic.cjs tests/lane-mileage.cjs tests/endless-fuel-route.cjs tests/weekly-progress.cjs
+      - run: node --test tests/leaderboard-recovery.cjs test.cjs tests/moving-traffic.cjs tests/lane-mileage.cjs tests/endless-fuel-route.cjs tests/weekly-progress.cjs tests/fuel-feedback.cjs
       - run: npm install --no-save --no-package-lock playwright@1.51.1
       - run: npx playwright install --with-deps chromium
       - run: node tests/support-mobile.cjs
