@@ -3,12 +3,25 @@ import OSLog
 import GoogleMobileAds
 import UserMessagingPlatform
 
-// This candidate intentionally cannot request any production ad. Only an
-// explicitly launched simulator with isolated retention storage may exercise
-// Google's demo unit. The reviewed production gate will be a separate change.
+// Isolated provider QA branch. No production ad requests, on simulator or device.
+// Physical QA requires an explicit compile flag and verified demo-only bundle metadata.
+// Never merge this branch into the public release.
 @MainActor
 final class RewardedAds: NSObject, FullScreenContentDelegate {
+    static var physicalQA: Bool {
+        #if RTO_PHYSICAL_AD_QA && !targetEnvironment(simulator)
+        return true
+        #else
+        return false
+        #endif
+    }
     static var testEnabled: Bool {
+        if physicalQA {
+            let info = Bundle.main.infoDictionary ?? [:]
+            return info["GADApplicationIdentifier"] as? String == "ca-app-pub-3940256099942544~1458002511"
+                && info["RTOProductionRewardedEnabled"] as? Bool == false
+                && info["RTOProductionRewardedUnit"] as? String == Self.demoUnit
+        }
         #if DEBUG && targetEnvironment(simulator)
         let args = ProcessInfo.processInfo.arguments
         return args.contains("-rewarded-ad-qa") && args.contains("-retention-qa")
