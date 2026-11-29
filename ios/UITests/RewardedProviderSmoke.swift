@@ -39,18 +39,41 @@ final class RewardedProviderSmoke: XCTestCase {
         // full-screen ad control after allowing the creative to complete.
         let close = app.buttons.matching(NSPredicate(format: "label MATCHES[c] %@", "^(close|close ad|close advertisement|dismiss ad|dismiss advertisement|close video ad)$")).firstMatch
         let start = Date()
-        let deadline = start.addingTimeInterval(100)
+        let deadline = start.addingTimeInterval(150)
         var captured = false
-        var closed = false
+        var closeAttempts = 0
+        var lastClose = Date.distantPast
+        var preferenceSaved = false
+        let preferences = app.staticTexts["My data preferences"]
+        let optOut = app.staticTexts["Don't sell or share my data"]
+        let savePreferences = app.buttons["Save and close"]
         while Date() < deadline && !resume.exists && !noReward.exists {
             if !captured && (!loading.exists || close.exists) {
                 capture("QA Google demo presentation")
                 captured = true
             }
-            if !closed && Date().timeIntervalSince(start) >= 45 && close.exists && close.isHittable {
-                capture("QA demo creative before dismissal")
-                close.tap()
-                closed = true
+            // The SDK may open its own data-preferences dialog during dismissal.
+            // Explicitly choose the privacy-preserving option on this QA device.
+            // Do not dismiss blindly, grant consent, or tap advertiser links.
+            if preferences.exists && preferences.isHittable {
+                if !preferenceSaved && optOut.exists && optOut.isHittable
+                    && savePreferences.exists && savePreferences.isHittable {
+                    optOut.tap()
+                    capture("QA Google data preferences opt-out")
+                    savePreferences.tap()
+                    preferenceSaved = true
+                }
+            } else if Date().timeIntervalSince(start) >= 45
+                && Date().timeIntervalSince(lastClose) >= 5 && closeAttempts < 3 {
+                // Multiple end-card close controls can appear in sequence.
+                // Select only an enabled, hittable explicitly named close button.
+                let controls = app.buttons.matching(NSPredicate(format: "label MATCHES[c] %@", "^(close|close ad|close advertisement|dismiss ad|dismiss advertisement|close video ad)$"))
+                if let available = controls.allElementsBoundByIndex.first(where: { $0.exists && $0.isEnabled && $0.isHittable }) {
+                    capture("QA demo creative before dismissal")
+                    available.tap()
+                    closeAttempts += 1
+                    lastClose = Date()
+                }
             }
             Thread.sleep(forTimeInterval: 1)
         }
