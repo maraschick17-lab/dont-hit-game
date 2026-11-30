@@ -85,14 +85,28 @@ final class RewardedProviderSmoke: XCTestCase {
                    }), savePreferences.exists && savePreferences.isHittable {
                     preferenceAttempts += 1
                     lastPreferenceAttempt = Date()
-                    // Tap only the identified privacy radio, not the ad behind it.
-                    // Its leading control lies inside the exposed row bounds.
+                    // The last Intel run exposed the correct radio row but
+                    // four leading-coordinate taps left it at value 0. Use
+                    // the provider's exact nested option label instead.
+                    // Never tap through the dialog to an ad or advertiser.
+                    let optionLabel = row.staticTexts["Don't sell or share my data"]
                     if String(describing: row.value ?? "") != "1" {
-                        row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.12)).tap()
+                        guard optionLabel.exists && optionLabel.isHittable else {
+                            print("QA opt-out label not hittable; no tap attempted")
+                            continue
+                        }
+                        optionLabel.tap()
+                        let selectionDeadline = Date().addingTimeInterval(4)
+                        while Date() < selectionDeadline && row.exists &&
+                            String(describing: row.value ?? "") != "1" {
+                            Thread.sleep(forTimeInterval: 0.25)
+                        }
                     }
-                    // Saving a tap attempt is not proof of an opt-out. Require
-                    // the provider's selected state before pressing Save.
-                    if row.exists && String(describing: row.value ?? "") == "1" {
+                    // A tap is not proof of consent choice. Require the
+                    // provider's selected state before saving.
+                    let selected = row.exists && String(describing: row.value ?? "") == "1"
+                    print("QA provider opt-out selected: \(selected)")
+                    if selected && savePreferences.exists && savePreferences.isHittable {
                         capture("QA Google data preferences selected opt-out")
                         savePreferences.tap()
                     }
