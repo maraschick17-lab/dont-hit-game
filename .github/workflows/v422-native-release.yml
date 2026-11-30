@@ -30,8 +30,11 @@ jobs:
           echo 'Production v4.23 matches all seven deployed assets; GET only.'
           curl --fail --silent --show-error --max-time 65 https://dont-hit-scores.onrender.com/scores -o /tmp/live-score-read.json
           python3 -c 'import json; a=json.load(open("/tmp/live-score-read.json")); assert isinstance(a,list) and len(a)<=25 and all(set(r)=={"initials","points","milliseconds"} for r in a); print("Production score GET schema verified, no entries logged")'
+  # Stable free Intel pool passed the exact unsigned archive; ARM xcode-27 jobs
+  # repeatedly cancelled before setup. Apple accepts Xcode/iOS SDK 26 or later.
+  # Keep all native assertions; iOS 27 runtime coverage remains separately pending.
   ios-toolchain:
-    runs-on: xcode-27
+    runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - name: Verify free standard runner and distribution SDK readiness
@@ -43,12 +46,14 @@ jobs:
           xcrun --sdk iphonesimulator --show-sdk-version
           xcrun simctl list devices available
           sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
-          test "${sdk%%.*}" -ge 27
+          test "${sdk%%.*}" -ge 26
+          simsdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          test "${simsdk%%.*}" -ge 26
           xcodebuild -showsdks
           echo 'SDK probe only: no signing, no submission, no secrets.'
 
   ios-simulator:
-    runs-on: xcode-27
+    runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -149,7 +154,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS-" in k for x in v if x["name"]=="iPhone 18 Pro" and x["isAvailable"]))')"
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS-" in k for x in v if x["name"]=="iPhone 17 Pro" and x["isAvailable"]))')"
           xcrun simctl boot "$device" || true
           xcrun simctl bootstatus "$device" -b
           # Keep the server owned by the test step, with logs even on XCTest failure.
@@ -220,7 +225,7 @@ jobs:
   ios-large-store-captures:
     # Independent campaign media gate. Never starts the rewarded-ad test.
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.ref == 'engineering/v423-native-rewarded-ads'
-    runs-on: xcode-27
+    runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -248,7 +253,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS-" in k for x in v if x["name"]=="iPhone 18 Pro Max" and x["isAvailable"]))')"
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS-" in k for x in v if x["name"]=="iPhone 17 Pro Max" and x["isAvailable"]))')"
           xcrun simctl boot "$device" || true
           xcrun simctl bootstatus "$device" -b
           xcodebuild -project ios/RushToOrbit.xcodeproj -scheme RushToOrbit -configuration Debug -destination "platform=iOS Simulator,id=$device" -derivedDataPath ios/LargeCaptureDerivedData -resultBundlePath ios/LargeCapture.xcresult CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO -only-testing:RushToOrbitUITests/NativeCampaignSmoke/testNativeFourStageCampaignEarnsUnlock test
