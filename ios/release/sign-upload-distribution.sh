@@ -6,6 +6,7 @@ cd "$(git rev-parse --show-toplevel)"
 [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/engineering/v423-native-rewarded-ads ]] || { echo 'Refusing non-manual or wrong-branch signing' >&2; exit 2; }
 # Refuse to use signing assets until the public policy and support gates are approved.
 test -f ios/release/owner-approved-release-gates.json || { echo 'Release gates not approved' >&2; exit 2; }
+printf '%s\n' 'rush-to-orbit-ads-v1:disabled' | cmp - ad-activation.txt
 for name in BUILD_NUMBER BUILD_CERTIFICATE_BASE64 P12_PASSWORD BUILD_PROVISION_PROFILE_BASE64 KEYCHAIN_PASSWORD ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY; do
   [[ -n "${!name:-}" ]] || { echo "Missing required environment input: $name" >&2; exit 2; }
 done
@@ -72,6 +73,8 @@ codesign --verify --deep --strict "$app"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" == "$BUILD_NUMBER" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" == 4.23 ]]
 for asset in index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt; do cmp "$asset" "$app/Web/$asset"; done
+[[ "$(/usr/libexec/PlistBuddy -c 'Print RTOProductionRewardedEnabled' "$app/Info.plist")" == true ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print GADDelayAppMeasurementInit' "$app/Info.plist")" == true ]]
 test -s "$app/Assets.car"
 python3 - "$tmp/export.plist" "$fingerprint" "$profile_name" <<'PY'
 import plistlib,sys

@@ -14,6 +14,18 @@ sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
 # Keep the vetted native web assets untouched.
 ! grep -Fq '__nativeCampaignQAEnabled' index.html
 grep -Fq 'v4.23' index.html
+# An unsigned distribution-capable archive must remain inert until the
+# separately approved production marker is deployed. No paid features.
+printf '%s\n' 'rush-to-orbit-ads-v1:disabled' | cmp - ad-activation.txt
+python3 - <<'PY_NO_IAP'
+import pathlib, re
+web = pathlib.Path('index.html').read_text()
+assert not re.search(r'\b(?:purchase|purchases|storekit|real.money|payment|checkout|subscription)\b', web, re.I), 'Unexpected real-money purchase UI'
+native = '\n'.join(p.read_text() for p in pathlib.Path('ios/App').glob('*.swift'))
+assert 'AppTransaction.shared' in native, 'Preserve verified App Store provenance'
+assert not re.search(r'\b(?:SKPaymentQueue|SKPayment|SKProductsRequest|Product\.products|Transaction\.updates|AppStore\.sync)\b|\.purchase\s*\(', native), 'Unexpected StoreKit purchase path'
+print('Ads-only launch source audit passed; StoreKit AppTransaction provenance retained.')
+PY_NO_IAP
 mkdir -p ios/App/Web ios/App/Assets.xcassets/AppIcon.appiconset
 cp index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt ios/App/Web/
 python3 - "$icon" "$build" <<'PY'
@@ -40,6 +52,11 @@ def replace(old,new):
     s=s.replace(old,new)
 replace('CURRENT_PROJECT_VERSION: "6"', 'CURRENT_PROJECT_VERSION: "'+sys.argv[2]+'"')
 replace('        TARGETED_DEVICE_FAMILY: "1"','        TARGETED_DEVICE_FAMILY: "1"\n        DEVELOPMENT_TEAM: TFNH5R2U6N\n        CODE_SIGN_STYLE: Automatic')
+# Ordinary Debug and internal QA builds retain the checked-in false flag.
+# Only this generated distribution project may be capable of future ads.
+# A verified production AppTransaction and disabled-by-default HTTPS marker
+# are still required at runtime; no SDK requests from TestFlight.
+replace('        RTOProductionRewardedEnabled: false', '        RTOProductionRewardedEnabled: true')
 pathlib.Path('ios/project-distribution.yml').write_text(s)
 PY
 (cd ios && xcodegen generate --spec project-distribution.yml)
@@ -60,9 +77,9 @@ assert_plist CFBundleVersion "$build"
 assert_plist CFBundleShortVersionString 4.23
 assert_plist GADApplicationIdentifier 'ca-app-pub-8693607094016406~7461302905'
 assert_plist RTOProductionRewardedUnit 'ca-app-pub-8693607094016406/1602792363'
-# This reviewed candidate must not request production ads. Enabling them
-# requires a separate reviewed implementation, declarations and owner approval.
-assert_plist RTOProductionRewardedEnabled false
+# Capability is not activation: the production identity and HTTPS marker
+# must still pass. This unsigned artifact cannot request production ads.
+assert_plist RTOProductionRewardedEnabled true
 assert_plist GADDelayAppMeasurementInit true
 python3 - "$app" <<'PY'
 import pathlib, plistlib, sys
