@@ -172,8 +172,9 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
                 ad.fullScreenContentDelegate = self
                 ad.present(from: controller) { [weak self] in
                     // The real SDK's earned-reward callback is the only grant path.
-                    self?.earned = true
-                    if Self.testEnabled { self?.qaLog.notice("Google demo SDK earned-reward callback") }
+                    guard let self, self.ad === ad, self.pending != nil else { return }
+                    self.earned = true
+                    if Self.testEnabled { self.qaLog.notice("Google demo SDK earned-reward callback") }
                 }
             } catch { if Self.testEnabled { self.qaLog.notice("Google demo ad load failed") }; self.finish(false) }
         }
@@ -181,10 +182,14 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
 
     func adWillPresentFullScreenContent(_ ad: FullScreenPresentingAd) { if Self.testEnabled { qaLog.notice("Google demo ad will present") } }
     func adDidDismissFullScreenContent(_ ad: FullScreenPresentingAd) {
+        guard let current = self.ad, current === (ad as AnyObject), pending != nil else { return }
         if Self.testEnabled { qaLog.notice("Google demo ad dismissed; earned=\(self.earned, privacy: .public)") }
         finish(earned)
     }
-    func ad(_ ad: FullScreenPresentingAd, didFailToPresentFullScreenContentWithError error: Error) { finish(false) }
+    func ad(_ ad: FullScreenPresentingAd, didFailToPresentFullScreenContentWithError error: Error) {
+        guard let current = self.ad, current === (ad as AnyObject), pending != nil else { return }
+        finish(false)
+    }
     private func finish(_ success: Bool) {
         let callback = pending
         pending = nil

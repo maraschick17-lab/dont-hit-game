@@ -64,3 +64,9 @@ November 30 morning is submission-readiness target, not guaranteed approval or r
 - https://developers.google.com/admob/ios/privacy/data-disclosure
 - https://developers.google.com/admob/ios/privacy
 - https://developers.google.com/admob/ios/targeting
+
+
+## Pending consolidated recovery candidate (not yet release validated)
+- Progressive Endless burn curve from tested v4.24 candidate; standard campaign burn unchanged. Fuel Credits display preserves stored keys and vehicle IDs.
+- Repeated optional fuel rewards at distinct real depletion events; one free collision recovery per run, later voluntary ad recoveries. Fresh restart always free. Assisted results excluded from ordinary records, unlocks and global submissions. Reconcile ad unit reward/configuration and metadata before activation. Stage warp remains pending, not a launch claim.
+- Owner confirmed physical build 4.23(6) demo reward and dismissal Nov 29. This consolidated source requires integrated CI and physical QA; simulator dismissal failure remains a release gate. No live ads or public submission.

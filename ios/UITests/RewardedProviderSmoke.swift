@@ -3,7 +3,7 @@ import XCTest
 // Actual Google demo unit, not a mocked response. Only the simulator Debug
 // asset supplies a near-empty tank fixture. It never supplies a reward.
 final class RewardedProviderSmoke: XCTestCase {
-    func testGoogleDemoCompletionAndSingleAssistedResume() throws {
+    func testGoogleDemoCompletionAndRepeatAssistedResume() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-retention-qa", "-seed-retention-unlock", "-rewarded-ad-qa"]
@@ -29,6 +29,7 @@ final class RewardedProviderSmoke: XCTestCase {
         if !offer.isHittable { app.swipeUp() }
         XCTAssertTrue(offer.isHittable)
         capture("QA optional Google demo fuel offer")
+        func completeDemo() throws {
         offer.tap()
 
         let resume = app.buttons["RESUME ASSISTED FLIGHT"]
@@ -106,11 +107,18 @@ final class RewardedProviderSmoke: XCTestCase {
         resume.tap()
         let hud = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "ORBIT ·")).firstMatch
         XCTAssertTrue(hud.waitForExistence(timeout: 8), "Assisted flight resumes through real connectivity gate")
-        XCTAssertTrue(replay.waitForExistence(timeout: 15), "Second depletion must return to free replay")
-        XCTAssertFalse(offer.exists, "One reward only per run")
+        XCTAssertTrue(replay.waitForExistence(timeout: 15), "Next depletion must return to free replay")
+        XCTAssertTrue(offer.exists && offer.isEnabled, "A distinct depletion may offer another optional reward")
         XCTAssertTrue(record.waitForExistence(timeout: 5))
         XCTAssertEqual(record.label, unassistedRecord, "Assisted travel must not alter personal records")
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Assisted flight")).firstMatch.exists)
-        capture("QA second depletion, assisted result excluded")
+        capture("QA later depletion, assisted result excluded")
+        }
+        try completeDemo()
+        XCTAssertTrue(replay.isEnabled)
+        if !offer.isHittable { app.swipeUp() }
+        XCTAssertTrue(offer.isHittable)
+        try completeDemo()
+        XCTAssertTrue(replay.isEnabled, "Free restart remains available after multiple completed ads")
     }
 }
