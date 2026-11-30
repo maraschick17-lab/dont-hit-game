@@ -154,9 +154,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS-" in k for x in v if x["name"]=="iPhone 17 Pro" and x["isAvailable"]))')"
-          xcrun simctl boot "$device" || true
-          xcrun simctl bootstatus "$device" -b
           # Keep the server owned by the test step, with logs even on XCTest failure.
           node ios/qa/isolated-score-server.mjs > /tmp/rush-isolated-scores.log 2>&1 &
           server_pid=$!
@@ -172,9 +169,11 @@ jobs:
           echo "Isolated score service ready; preparing simulator test"
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" ios/App/Info.plist
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" ios/App/Info.plist
+          python3 ios/qa/select-simulator.py --self-test
+          device="$(python3 ios/qa/select-simulator.py 'iPhone 17 Pro')"
           test_exit=0
           echo "Starting XCTest; both UI and isolated backend assertions must pass"
-          xcodebuild -project ios/RushToOrbit.xcodeproj -scheme RushToOrbit -configuration Debug -destination "platform=iOS Simulator,id=$device" -derivedDataPath ios/DerivedData -resultBundlePath ios/NativeSmoke.xcresult CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO test || test_exit=$?
+          xcodebuild -project ios/RushToOrbit.xcodeproj -scheme RushToOrbit -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" -derivedDataPath ios/DerivedData -resultBundlePath ios/NativeSmoke.xcresult CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO test || test_exit=$?
           # Report bridge receipt and HTTP status/error without logging payloads.
           xcrun simctl spawn "$device" log show --last 25m --style compact --predicate 'subsystem == "com.maraschick.rushtoorbit.qa"' || true
           # Check isolated backend even after XCTest failure; both gates must pass.
@@ -253,10 +252,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS-" in k for x in v if x["name"]=="iPhone 17 Pro Max" and x["isAvailable"]))')"
-          xcrun simctl boot "$device" || true
-          xcrun simctl bootstatus "$device" -b
-          xcodebuild -project ios/RushToOrbit.xcodeproj -scheme RushToOrbit -configuration Debug -destination "platform=iOS Simulator,id=$device" -derivedDataPath ios/LargeCaptureDerivedData -resultBundlePath ios/LargeCapture.xcresult CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO -only-testing:RushToOrbitUITests/NativeCampaignSmoke/testNativeFourStageCampaignEarnsUnlock test
+          python3 ios/qa/select-simulator.py --self-test
+          device="$(python3 ios/qa/select-simulator.py 'iPhone 17 Pro Max')"
+          xcodebuild -project ios/RushToOrbit.xcodeproj -scheme RushToOrbit -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" -derivedDataPath ios/LargeCaptureDerivedData -resultBundlePath ios/LargeCapture.xcresult CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO -only-testing:RushToOrbitUITests/NativeCampaignSmoke/testNativeFourStageCampaignEarnsUnlock test
           xcrun xcresulttool export attachments --path ios/LargeCapture.xcresult --output-path /tmp/rto-large-attachments
           python3 ios/qa/export-store-captures.py /tmp/rto-large-attachments ios/LargeStoreCaptureCandidates
           python3 -c 'import json; d=json.load(open("ios/LargeStoreCaptureCandidates/capture-inventory.json")); assert len(d["captures"])==6 and all(c["accepted_large_portrait_size"] for c in d["captures"]), "Need all six unscaled Apple large-display PNGs"'
