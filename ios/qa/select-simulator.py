@@ -53,7 +53,9 @@ def boot(udid):
     try:
         # Boot may report an already-booted device; bootstatus is authoritative.
         run("xcrun", "simctl", "boot", udid, allow_failure=True)
-        run("xcrun", "simctl", "bootstatus", udid, "-b", timeout=180)
+        # Intel cold boots were still migrating data at the old 180-second
+        # cutoff. Let one matching runtime finish rather than churn runtimes.
+        run("xcrun", "simctl", "bootstatus", udid, "-b", timeout=360)
         # A successful boot is necessary but not sufficient; Xcode must see it.
         for attempt in range(2):
             if udid.upper() in destinations():
@@ -87,33 +89,31 @@ def select(name):
            and version(r["version"])[0] >= 26}
     print("Available iOS runtimes:", [(k, v["version"]) for k, v in ios.items()],
           "simulator SDK:", sdk, file=sys.stderr)
-    devices = simctl_json("devices", "available")["devices"]
-    candidates = [(key, d) for key, values in devices.items() if key in ios
-                  for d in values if d.get("isAvailable") and d["name"] == name]
-    print("Matching devices:", [(key, d["udid"], d["state"]) for key, d in candidates],
-          file=sys.stderr)
-    # Prefer the SDK-matched runtime, then newest eligible runtime.
-    candidates.sort(key=lambda p: (version(ios[p[0]]["version"]) == version(sdk),
-                                    version(ios[p[0]]["version"])), reverse=True)
-    visible = destinations()
-    for key, d in candidates:
-        if d["udid"].upper() in visible and boot(d["udid"]):
-            return d["udid"]
-    # Some hosted images have stale registered device UUIDs. Try the best
-    # existing device once, then create a fresh device on the installed SDK
-    # runtime. Never choose an unverified UUID or silently skip XCTest.
-    if candidates and candidates[0][1]["udid"].upper() not in visible:
-        if boot(candidates[0][1]["udid"]):
-            return candidates[0][1]["udid"]
     compatible = [r for r in ios.values() if version(r["version"]) == version(sdk)]
     if not compatible:
         raise RuntimeError(f"No available iOS runtime matching simulator SDK {sdk}")
+    compatible_ids = {r["identifier"] for r in compatible}
+    devices = simctl_json("devices", "available")["devices"]
+    candidates = [(key, d) for key, values in devices.items() if key in compatible_ids
+                  for d in values if d.get("isAvailable") and d["name"] == name]
+    print("Matching devices:", [(key, d["udid"], d["state"]) for key, d in candidates],
+          file=sys.stderr)
+    visible = destinations()
+    candidates.sort(key=lambda p: (p[1]["udid"].upper() in visible,
+                                    p[1]["state"] == "Booted"), reverse=True)
+    # At most one existing device and one fresh device, on the same SDK
+    # runtime. Do not restart migration on every installed older runtime.
+    runtime_id = compatible[0]["identifier"]
+    if candidates:
+        runtime_id, device = candidates[0]
+        if boot(device["udid"]):
+            return device["udid"]
     device_types = simctl_json("devicetypes")["devicetypes"]
     device_type = next((d["identifier"] for d in device_types if d["name"] == name), None)
     if not device_type:
         raise RuntimeError(f"Missing requested simulator device type {name}")
     fresh = run("xcrun", "simctl", "create", "RTO CI " + name,
-                device_type, compatible[0]["identifier"]).strip()
+                device_type, runtime_id).strip()
     if not re.fullmatch(UUID, fresh):
         raise RuntimeError("simctl did not return a device UUID")
     print("Created fresh SDK-matched simulator:", fresh, file=sys.stderr)
@@ -132,6 +132,7 @@ def self_test_fallback():
     older = "A6574FEC-AE06-46C2-92CC-F2BBAB2A5601"
     fresh = "11111111-2222-4333-8444-555555555555"
     attempts, shutdowns, creations = [], [], []
+    selected_failure = "timeout"
     runtime_data = {"runtimes": [
         {"identifier": sdk_runtime, "version": "26.5", "isAvailable": True},
         {"identifier": older_runtime, "version": "26.4.1", "isAvailable": True},
@@ -152,10 +153,11 @@ def self_test_fallback():
         if action == "boot":
             return ""
         if action == "bootstatus":
+            assert kwargs["timeout"] == 360
             attempts.append(args[3])
             if args[3] == stale:
-                raise subprocess.TimeoutExpired(args, 180, output=b"boot still pending")
-            if args[3] == older:
+                if selected_failure == "timeout":
+                    raise subprocess.TimeoutExpired(args, 360, output=b"boot still pending")
                 raise RuntimeError("mock bootstatus exited 1")
             assert args[3] == fresh
             return ""
@@ -174,14 +176,18 @@ def self_test_fallback():
         return {("runtimes",): runtime_data, ("devices", "available"): device_data,
                 ("devicetypes",): type_data}[args]
 
-    with patch.object(sys.modules[__name__], "run", side_effect=fake_run), \
-         patch.object(sys.modules[__name__], "simctl_json", side_effect=fake_simctl), \
-         patch.object(sys.modules[__name__], "destinations",
-                      side_effect=[{stale, older}, {fresh}]):
-        assert select(name) == fresh
-    assert attempts == [stale, older, fresh], attempts
-    assert shutdowns == [stale, older], shutdowns
-    assert len(creations) == 1
+    for selected_failure in ("timeout", "nonzero"):
+        attempts.clear()
+        shutdowns.clear()
+        creations.clear()
+        with patch.object(sys.modules[__name__], "run", side_effect=fake_run), \
+             patch.object(sys.modules[__name__], "simctl_json", side_effect=fake_simctl), \
+             patch.object(sys.modules[__name__], "destinations",
+                          side_effect=[{stale, older}, {fresh}]):
+            assert select(name) == fresh
+        assert attempts == [stale, fresh], attempts
+        assert shutdowns == [stale], shutdowns
+        assert len(creations) == 1
 
     # A booted but no-longer-eligible UUID must never reach XCTest.
     with patch.object(sys.modules[__name__], "run", return_value=""), \

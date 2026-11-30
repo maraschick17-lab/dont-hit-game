@@ -189,8 +189,9 @@ jobs:
         run: |
           set -euo pipefail
           test -d ios/NativeSmoke.xcresult
-          xcrun xcresulttool export attachments --path ios/NativeSmoke.xcresult --output-path /tmp/rush-native-attachments
-          python3 ios/qa/export-store-captures.py /tmp/rush-native-attachments ios/StoreCaptureCandidates
+          mkdir -p ios/NativeDiagnostics
+          xcrun xcresulttool export attachments --path ios/NativeSmoke.xcresult --output-path ios/NativeDiagnostics/attachments
+          python3 ios/qa/export-store-captures.py ios/NativeDiagnostics/attachments ios/StoreCaptureCandidates
       - name: Preserve unsigned simulator application
         if: always()
         uses: actions/upload-artifact@v4
@@ -225,7 +226,7 @@ jobs:
     # Independent campaign media gate. Never starts the rewarded-ad test.
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.ref == 'engineering/v423-native-rewarded-ads'
     runs-on: macos-26-intel
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:

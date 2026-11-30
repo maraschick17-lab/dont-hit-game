@@ -215,6 +215,17 @@ final class NativeCampaignSmoke: XCTestCase {
             add(image)
         }
         var lastFailure = "campaign did not start"
+        func waitForGameplayControl(_ control: XCUIElement) -> Bool {
+            if control.waitForExistence(timeout: 8) && control.isHittable { return true }
+            // Probe retry only after readiness fails. Querying absent controls
+            // and taking screenshots can consume an entire running stage on CI.
+            let retry = app.buttons["RETRY CONNECTION"]
+            guard retry.waitForExistence(timeout: 5), retry.isEnabled, retry.isHittable else {
+                return false
+            }
+            retry.tap()
+            return control.waitForExistence(timeout: 8) && control.isHittable
+        }
         for attempt in 1...2 {
             app.launchArguments = ["-retention-qa", "-reset-retention-qa", "-native-campaign-qa", "-isolated-scores"]
             app.launch()
@@ -228,28 +239,12 @@ final class NativeCampaignSmoke: XCTestCase {
             play.tap()
             var completed = true
             for (stage, label) in ["ROAD", "SEA", "AIR", "SPACE"].enumerated() {
-                let hud = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
-                // Each stage uses the real first-party HTTPS gate. A transient
-                // probe failure must be observable; retry only through its actual
-                // enabled button, exactly as a connected player would.
-                var enteredStage = hud.waitForExistence(timeout: 8)
-                let retry = app.buttons["RETRY CONNECTION"]
-                if retry.exists && retry.isEnabled && retry.isHittable {
-                    print("Native campaign stage \(stage) exposed connectivity retry; UI tree: \(app.debugDescription)")
-                    retry.tap()
-                    enteredStage = hud.waitForExistence(timeout: 8) && !retry.exists
-                }
-                guard enteredStage && !retry.exists else {
-                    lastFailure = "missing stage \(stage) HUD or connectivity gate still visible"
-                    capture("Native campaign missing HUD attempt \(attempt) stage \(stage)")
-                    print("Native campaign transition failure: \(app.debugDescription)")
-                    completed = false
-                    break
-                }
-                capture("Native campaign attempt \(attempt) stage \(stage)")
                 if stage == 0 {
+                    // Test the real pause touch immediately after entry. In the
+                    // recorded failure, HUD/retry/screenshot queries delayed it
+                    // until highway had already finished. No auto-pause fixture.
                     let pause = app.buttons["PAUSE GAME"]
-                    XCTAssertTrue(pause.waitForExistence(timeout: 5))
+                    XCTAssertTrue(waitForGameplayControl(pause), "Campaign must start before native pause")
                     pause.tap()
                     let resume = app.buttons["RESUME"]
                     XCTAssertTrue(resume.waitForExistence(timeout: 5))
@@ -258,9 +253,23 @@ final class NativeCampaignSmoke: XCTestCase {
                     let frozen = snapshot.label
                     Thread.sleep(forTimeInterval: 0.5)
                     XCTAssertEqual(snapshot.label, frozen, "Native pause must freeze time, progress, fuel, score, movement and obstacles")
+                    capture("Native manual pause attempt \(attempt)")
                     resume.tap()
-                    XCTAssertTrue(pause.waitForExistence(timeout: 8), "Native resume must restore gameplay after reachability")
+                    XCTAssertTrue(waitForGameplayControl(pause), "Native resume must restore gameplay after reachability")
                 }
+                let hud = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+                // Pause is hidden during a connectivity pause. Require the
+                // actual hittable gameplay control and the correct stage HUD;
+                // keep retries on the failure path, not the live capture path.
+                let enteredStage = waitForGameplayControl(app.buttons["PAUSE GAME"]) && hud.waitForExistence(timeout: 8)
+                guard enteredStage else {
+                    lastFailure = "missing stage \(stage) HUD or connectivity gate still visible"
+                    capture("Native campaign missing HUD attempt \(attempt) stage \(stage)")
+                    print("Native campaign transition failure: \(app.debugDescription)")
+                    completed = false
+                    break
+                }
+                capture("Native campaign attempt \(attempt) stage \(stage)")
                 let next = app.buttons[stage == 3 ? "PLAY AGAIN" : "NEXT STAGE"]
                 let crash = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "TRY AGAIN")).firstMatch
                 let deadline = Date().addingTimeInterval(70)
