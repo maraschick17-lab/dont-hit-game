@@ -9,7 +9,9 @@ jobs:
   archive:
     # Separate packaging audit; never signs, exports to Apple or runs provider ads.
     if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'engineering/v423-native-rewarded-ads'
-    runs-on: xcode-27
+    # Standard Intel runner avoids the intermittent ARM host provisioning failures.
+    # Packaging only; iOS 27 native UI and screenshot gates remain unchanged.
+    runs-on: macos-26-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
