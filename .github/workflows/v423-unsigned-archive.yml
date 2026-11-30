@@ -24,6 +24,7 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          python3 ios/release/test-release-gates.py
           test ! -e ios/release/owner-approved-release-gates.json
           test ! -e .github/workflows/distribution-upload.yml
           bash -n ios/release/prepare-distribution.sh ios/release/sign-upload-distribution.sh
