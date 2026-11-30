@@ -45,6 +45,13 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     }()
     private let impact = UIImpactFeedbackGenerator(style: .medium)
     private let rewardedAds = RewardedAds()
+    private static let adBridge = """
+    if (!window.rushNativeRewarded) Object.defineProperty(window, 'rushNativeRewarded', {value:Object.freeze({
+      showFuel:()=>window.webkit.messageHandlers.rewardedFuel.postMessage({}),
+      privacy:()=>window.webkit.messageHandlers.rewardedPrivacy.postMessage({}),
+      privacyRequired:()=>window.webkit.messageHandlers.rewardedPrivacyStatus.postMessage({})
+    })});
+    """
 
     private enum ScoreMode: String { case offline, isolated, liveReadOnly, live }
 
@@ -258,9 +265,28 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         """
         #if DEBUG && targetEnvironment(simulator)
         if retentionQA && ProcessInfo.processInfo.arguments.contains("-native-campaign-qa") {
+            config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "qaStartup")
+            let startupTrace = #"""
+            Object.defineProperty(window, '__nativeCampaignQAEnabled', {value:true});
+            (() => {
+              const report = event => window.webkit.messageHandlers.qaStartup.postMessage(event).catch(()=>{});
+              for (const type of ['pointerdown','pointerup','click']) {
+                document.addEventListener(type, e => {
+                  if (e.target instanceof Element && e.target.closest('#play')) report(type);
+                }, true);
+              }
+              window.addEventListener('error', () => report('script-error'));
+              window.addEventListener('unhandledrejection', () => report('promise-error'));
+              document.addEventListener('DOMContentLoaded', () => {
+                report(typeof document.getElementById('play')?.onclick === 'function' ? 'ready-bound' : 'ready-unbound');
+                const gate = document.getElementById('networkGate');
+                if (gate) new MutationObserver(() => report(gate.style.display === 'none' ? 'gate-hidden' : 'gate-visible'))
+                  .observe(gate, {attributes:true,attributeFilter:['style']});
+              }, {once:true});
+            })();
+            """#
             config.userContentController.addUserScript(WKUserScript(
-                source: "Object.defineProperty(window, '__nativeCampaignQAEnabled', {value:true})",
-                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+                source: startupTrace, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         #endif
         config.userContentController.addUserScript(WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -285,13 +311,13 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
               'Settings, unlocks, liveries and personal records are saved on this device. A pending leaderboard submission can remain on the device for retry.',
               'Posting a standard campaign finish is optional. If you post, your racer initials, random run ID and four stage scores and times are sent to the score service. The public leaderboard shows initials, total points and elapsed time. Do not enter real names or identifying information.',
               'The score service retains submitted score information for ranking and duplicate prevention. Hosting services process connection information. Deleting the app or clearing local data does not delete a published score.',
-              window.rushNativeRewarded ? 'Private advertising QA: optional Google demo advertisements and Google consent tools may process device identifiers, IP-derived location, ad interactions and diagnostics. No production ad requests, purchases or public scores. Privacy choices remain yours. Contact mm17studios@outlook.com.' : 'Production advertisements are disabled in this candidate. See the current published privacy policy for the no-ad web version; the ad-enabled release requires separate disclosures.'
+              'The browser version has no ads. The iPhone app includes optional Google advertising and consent tools when enabled. These can process connection information and consent choices at launch, device identifiers, approximate location, ad interactions and diagnostics. Ad viewing and tracking permission are never required to play. See the full privacy policy for details and choices.'
             ],
             'SUPPORT': [
               'Connect to Wi-Fi or cellular internet to play. If the game pauses for a connection problem, reconnect and choose Retry Connection.',
               'If a leaderboard submission fails, retry the saved finish from the leaderboard, or explicitly discard it on this device. Discarding a retry does not delete an already published score.',
               'For score concerns, record the racer initials, points and elapsed time. For technical issues, record the device model, iOS version, game version and what happened. Never send passwords or payment information.',
-              'Contact mm17studios@outlook.com. In private advertising QA, local saves are separate and no scores are posted to the public service.'
+              'Contact mm17studios@outlook.com for technical help, privacy requests or score reports. We may need to verify ownership before removing a score.'
             ]
           };
           let opener;
@@ -302,10 +328,16 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             body.replaceChildren(...sections[name].map(value => {
               const p = document.createElement('p'); p.textContent = value; return p;
             }));
+            const link=document.createElement('button');link.type='button';link.className='alt';
+            link.textContent=name==='PRIVACY'?'OPEN FULL PRIVACY POLICY':'OPEN SUPPORT & REPORTS';
+            link.onclick=()=>window.webkit.messageHandlers.openInfo.postMessage(name);
+            body.append(link);
             if(name==='PRIVACY' && window.rushNativeRewarded){
               const button=document.createElement('button');button.type='button';button.textContent='AD PRIVACY OPTIONS';
+              button.hidden=true;
               button.onclick=async()=>{button.disabled=true;try{await window.rushNativeRewarded.privacy()}finally{button.disabled=false}};
               body.append(button);
+              window.rushNativeRewarded.privacyRequired().then(required=>{if(button.isConnected)button.hidden=required!==true}).catch(()=>{});
             }
             dialog.showModal();
             dialog.querySelector('#rto-info-close').focus();
@@ -347,17 +379,15 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             config.userContentController.addUserScript(WKUserScript(source: badge, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
         if RewardedAds.testEnabled {
-            // Test mode only, isolated saves, no production score POST.
-            let adBridge = """
-            Object.defineProperty(window, 'rushNativeRewarded', {value:Object.freeze({
-              showFuel:()=>window.webkit.messageHandlers.rewardedFuel.postMessage({}),
-              privacy:()=>window.webkit.messageHandlers.rewardedPrivacy.postMessage({})
-            })});
-            """
-            config.userContentController.addUserScript(WKUserScript(source: adBridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            // Only the simulator demo bridge is present at document start.
+            config.userContentController.addUserScript(WKUserScript(source: Self.adBridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        if RewardedAds.testEnabled || RewardedAds.productionBuildConfigured {
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rewardedFuel")
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rewardedPrivacy")
+            config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rewardedPrivacyStatus")
         }
+        config.userContentController.add(self, name: "openInfo")
         config.userContentController.add(self, name: "gameHaptic")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "pendingCampaign")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "gameSave")
@@ -410,18 +440,35 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
-        if message.name == "rewardedFuel" || message.name == "rewardedPrivacy" {
-            guard RewardedAds.testEnabled, retentionQA, scoreMode == .offline,
+        if ["rewardedFuel", "rewardedPrivacy", "rewardedPrivacyStatus"].contains(message.name) {
+            let demoAllowed = RewardedAds.testEnabled && retentionQA && scoreMode == .offline
+            let productionAllowed = rewardedAds.productionActive && !retentionQA && scoreMode == .live
+            guard demoAllowed || productionAllowed,
                   message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL else {
                 replyHandler(false, nil); return
             }
-            if message.name == "rewardedPrivacy" {
+            if message.name == "rewardedPrivacyStatus" {
+                replyHandler(rewardedAds.privacyOptionsRequired, nil)
+            } else if message.name == "rewardedPrivacy" {
                 rewardedAds.privacy(from: self) { ok in replyHandler(ok, nil) }
             } else {
                 rewardedAds.show(from: self) { earned in replyHandler(earned, nil) }
             }
             return
         }
+        #if DEBUG && targetEnvironment(simulator)
+        if message.name == "qaStartup" {
+            guard retentionQA, ProcessInfo.processInfo.arguments.contains("-native-campaign-qa"),
+                  message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL,
+                  let event = message.body as? String,
+                  ["pointerdown", "pointerup", "click", "script-error", "promise-error", "ready-bound", "ready-unbound", "gate-hidden", "gate-visible"].contains(event) else {
+                replyHandler(nil, "Invalid QA event"); return
+            }
+            Self.qaLog.notice("Campaign startup trace: \(event, privacy: .public)")
+            replyHandler(true, nil)
+            return
+        }
+        #endif
         if message.name == "nativeReachability" {
             guard message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL else {
                 replyHandler(false, nil); return
@@ -434,6 +481,11 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             request.httpMethod = "GET"
             reachabilitySession.dataTask(with: request) { data, response, error in
                 let ok = error == nil && (response as? HTTPURLResponse)?.statusCode == 200 && response?.url == self.reachabilityURL && data.map { $0.count <= 128 && String(data: $0, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "rush-to-orbit-online-v1" } == true
+                #if DEBUG && targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("-native-campaign-qa") {
+                    Self.qaLog.notice("Campaign reachability trace: ok=\(ok, privacy: .public) status=\((response as? HTTPURLResponse)?.statusCode ?? 0, privacy: .public)")
+                }
+                #endif
                 DispatchQueue.main.async { replyHandler(ok, nil) }
             }.resume()
             return
@@ -557,6 +609,15 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         ])
     }
 
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard RewardedAds.productionBuildConfigured, !retentionQA, scoreMode == .live,
+              webView.url == gameURL else { return }
+        Task { @MainActor in
+            guard await self.rewardedAds.prepareProduction(), webView.url == self.gameURL else { return }
+            webView.evaluateJavaScript(Self.adBridge, completionHandler: nil)
+        }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let url = navigationAction.request.url
@@ -564,9 +625,21 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == "gameHaptic", message.frameInfo.isMainFrame,
-              message.frameInfo.request.url == gameURL,
+        guard message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL,
               let event = message.body as? String else { return }
+        if message.name == "openInfo" {
+            let path: String
+            switch event {
+            case "PRIVACY": path = "privacy.html"
+            case "SUPPORT": path = "support.html"
+            default: return
+            }
+            if let url = URL(string: "https://dont-hit-game.onrender.com/" + path) {
+                UIApplication.shared.open(url)
+            }
+            return
+        }
+        guard message.name == "gameHaptic" else { return }
         if event == "crash" {
             UINotificationFeedbackGenerator().notificationOccurred(.error)
         } else if event == "tap" {

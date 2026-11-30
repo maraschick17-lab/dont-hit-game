@@ -58,6 +58,13 @@ jobs:
       - name: Verify pending score recovery including native storage adapter
         shell: bash
         run: node --test tests/leaderboard-recovery.cjs test.cjs tests/fuel-feedback.cjs tests/rewarded-fuel.cjs tests/native-save-layout.cjs
+      - name: Exercise pure fail-closed production ad policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc ios/App/ProductionAdPolicy.swift ios/qa/test-production-ad-policy.swift -o /tmp/rto-ad-policy
+          /tmp/rto-ad-policy
+          printf '%s\n' 'rush-to-orbit-ads-v1:disabled' | cmp - ad-activation.txt
       - name: Validate draft distribution scripts without executing signing
         shell: bash
         run: |

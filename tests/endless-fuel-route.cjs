@@ -11,9 +11,12 @@ function makeSimulation(html){
  const panel={style:{}},controls={style:{}},performance={now:()=>0};function orbitUnlocked(){return true}function gateStart(action){action()}function rememberOrbit(){}function orbitSound(){}function sound(){}function laneX(x){return x}function requestAnimationFrame(){}function engineStart(){}function orbitLoop(){}
  ${code}
  startEndless();playerPos=targetPos=lane;pid=turbo?1:null;endless.distance=startDistance;endless.region=orbitDestination(startDistance);endless.label=orbitLabel(endless.region,startDistance);
- let reason='',steps=0,collected=0,prior=100,heavy=false,light=false,route=[],seen=new Set();
+ let seenCells=new Map(), count=0; let reason='',steps=0,collected=0,prior=100,heavy=false,light=false,route=[],seen=new Set();
  while(!reason&&steps++<60*limit){
   let e=endless;
+  // Imperfect player deliberately misses every fifth distinct incoming cell.
+  if(mode==='imperfect'){const c=e.cells.filter(c=>c.y<H*playerY-20).sort((a,b)=>b.y-a.y)[0];if(c){if(!seenCells.has(c))seenCells.set(c,++count);if(seenCells.get(c)%5!==0)targetPos=c.lane;}}
+  if(mode==='straddle')targetPos=.5;
   if(mode==='skilled'){const c=e.cells.filter(c=>c.y<H*playerY-20).sort((a,b)=>b.y-a.y)[0];if(c)targetPos=c.lane;}
   if(mode==='ordinary'&&steps%180===0)targetPos=(targetPos+1)%3;
   playerPos+=(targetPos-playerPos)*(1-Math.exp(-22/60));
@@ -52,3 +55,28 @@ test('Endless route requires active steering and preserves reachable fuel',()=>{
  }
 });
 test('stage finish copy and restart destination',()=>{assert(!html.includes('bonus coins'));assert(html.includes('Next destination:'));assert(html.includes('FLY AGAIN'));});
+
+test('Distance fuel tuning preserves skilled free play and creates natural missed-pickup consequences',()=>{
+ const newBurn='const burn=Math.min(pid!==null?6.45:6.65,(pid!==null?4.8:5.6)+difficulty*.85+.8*Math.min(1,e.distance/180));';
+ const oldBurn='const burn=(pid!==null?4.8:5.6)+difficulty*.85;';
+ assert.equal(html.split(newBurn).length,2);
+ const baseline=makeSimulation(html.replace(newBurn,oldBurn));
+ // Both late-game burn ceilings stay below ideal 21 / 3.1 pickup throughput.
+ assert(6.65<21/3.1 && 6.45<6.65);
+ let turboBefore=0,turboAfter=0;
+ for(const h of [667,844])for(const turbo of [false,true])for(const seed of [1,2,7,42,2026]){
+  const skill=run(seed,'skilled',1,h,turbo,300);
+  const long=run(seed,'skilled',1,h,turbo,600);
+  const before=baseline(seed,'imperfect',1,h,turbo,300);
+  const after=run(seed,'imperfect',1,h,turbo,300);
+  const straddle=run(seed,'straddle',1,h,turbo,300);
+  assert.equal(skill.reason,'cap',JSON.stringify({h,turbo,seed,skill}));
+  assert.notEqual(long.reason,'OUT OF FUEL',JSON.stringify({h,turbo,seed,long}));
+  assert(straddle.time<100 && straddle.reason!=='cap');
+  assert(after.time<=before.time,JSON.stringify({h,turbo,seed,before,after}));
+  if(turbo){turboBefore+=Number(before.reason==='OUT OF FUEL');turboAfter+=Number(after.reason==='OUT OF FUEL');}
+  console.log(JSON.stringify({h,turbo,seed,skilled:skill.time,skilledLong:long.time,skilledLongReason:long.reason,priorImperfect:before.time,priorReason:before.reason,tunedImperfect:after.time,tunedReason:after.reason,straddle:straddle.time}));
+ }
+ assert.equal(turboBefore,0);
+ assert(turboAfter>=7,'Imperfect turbo play should naturally run out on most tested seeds, not all collision paths');
+});

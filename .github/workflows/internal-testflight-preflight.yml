@@ -23,12 +23,12 @@ jobs:
           bash -n ios/sign-upload-testflight.sh
           grep -Fq "'testFlightInternalTestingOnly':True" ios/sign-upload-testflight.sh
           node --test tests/native-save-layout.cjs tests/rewarded-fuel.cjs tests/leaderboard-recovery.cjs
-      - name: Match exact tested QA tree and compile proposed build 6
-        run: bash ios/prepare-testflight.sh "$PWD/ios/approved-app-icon.png" 6
+      - name: Match exact tested QA tree and compile proposed build 7
+        run: bash ios/prepare-testflight.sh "$PWD/ios/approved-app-icon.png" 7
       - name: Verify Xcode supports internal-only distribution
         shell: bash
         run: |
           set -euo pipefail
           xcodebuild -help > /tmp/xcode-help.txt 2>&1
           grep -F 'testFlightInternalTestingOnly' /tmp/xcode-help.txt
-          echo 'Unsigned build 6 only; no signing, no upload, no Apple build number reserved.'
+          echo 'Unsigned build 7 only; no signing, no upload, no Apple build number reserved.'

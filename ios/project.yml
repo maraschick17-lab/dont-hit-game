@@ -21,6 +21,7 @@ targets:
     sources:
       - path: App/AppDelegate.swift
       - path: App/RewardedAds.swift
+      - path: App/ProductionAdPolicy.swift
       - path: App/Assets.xcassets
       - path: App/Web
         type: folder

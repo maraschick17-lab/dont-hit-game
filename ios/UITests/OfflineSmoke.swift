@@ -237,6 +237,11 @@ final class NativeCampaignSmoke: XCTestCase {
             app.launch()
             XCTAssertTrue(play.waitForExistence(timeout: 25))
             XCTAssertFalse(endless.exists, "Fresh save must not skip campaign")
+            // The HTML button can be exposed before the bundled scripts finish.
+            // The native information controls are inserted at document end, after
+            // the real campaign click handler is bound. Do not issue a premature tap.
+            XCTAssertTrue(app.buttons["PRIVACY"].waitForExistence(timeout: 25), "Bundled page must finish initializing")
+            XCTAssertTrue(play.isHittable, "Campaign start must be accessible to touch")
             play.tap()
             var completed = true
             for (stage, label) in ["ROAD", "SEA", "AIR", "SPACE"].enumerated() {

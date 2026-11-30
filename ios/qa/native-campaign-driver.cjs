@@ -59,10 +59,10 @@ if(window.rushNativeRewarded){
     if(!running || !endless || networkPaused)return;
     let phase=rewardFixture.get(endless);
     if(!phase && !endless.assisted && endless.time>=1){
-      rewardFixture.set(endless,{at:endless.time,second:false});
+      rewardFixture.set(endless,{at:endless.time,count:1});
       fuel=Math.min(fuel,.2);
-    }else if(phase && endless.assisted && !phase.second && endless.time>=phase.at+1.2){
-      phase.second=true;fuel=Math.min(fuel,.2);
+    }else if(phase && endless.assisted && phase.count<3 && endless.time>=phase.at+1.2 && fuel>20){
+      phase.count++;phase.at=endless.time;fuel=Math.min(fuel,.2);
     }
   },50);
 }
