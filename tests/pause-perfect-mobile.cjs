@@ -23,6 +23,13 @@ try{for(const device of ['iPhone 13','iPhone SE']){
  await page.goto('http://127.0.0.1:4173/');
  assert(await page.locator('#endlessLocked').isVisible());assert.equal(await page.locator('#endless').count(),0);
  assert.equal(await page.locator('[data-scores]').isVisible(),false);
+ // Simulate a real legacy save, including earned cosmetics and unrelated records.
+ await page.evaluate(()=>{localStorage.setItem('rto_endless_unlocked_v1','true');localStorage.setItem('dh_bank','123');localStorage.setItem('dh_owned','[true,true,false,false]');localStorage.setItem('rto_campaign_records_v1','{"score":1234,"finishes":1,"seconds":120}')});
+ await page.reload();assert(await page.locator('#endlessLocked').isVisible());assert.equal(await page.locator('#endless').count(),0);
+ await tap('#garage');assert.match(await page.locator('#box').innerText(),/Fuel Credits: 123/);assert.match(await page.locator('#box').innerText(),/RED ROCKET — OWNED/);
+ assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('rto_campaign_records_v1')).score),1234);
+ assert.equal(await page.evaluate(()=>localStorage.getItem('rto_endless_perfect_v1')),null);
+ await page.evaluate(()=>localStorage.clear());await page.reload();
  await tap('#play');await running();await page.evaluate(()=>window.__pauseQA.safe());
  await paused();await tap('#exitGame');await tap('#stayPaused');assert((await state()).manualPaused);await resume();
  await paused();await tap('#exitGame');await tap('#confirmExit');assert.equal((await state()).running,false);assert(await page.locator('#endlessLocked').isVisible());assert(await page.locator('#go').isVisible());
@@ -30,10 +37,10 @@ try{for(const device of ['iPhone 13','iPhone SE']){
  await tap('#freeRecovery');await running();await page.evaluate(()=>window.__pauseQA.safe());await paused();await resume();
  for(let i=0;i<4;i++){assert.equal((await state()).stage,i);await finish();if(i<3){await tap('#nextstage');await running()}}
  assert.match(await page.locator('#box h1').innerText(),/ASSISTED/);
- assert.equal(await page.evaluate(()=>localStorage.getItem('rto_endless_unlocked_v1')),null);
+ assert.equal(await page.evaluate(()=>localStorage.getItem('rto_endless_unlocked_v1')),null);assert.equal(await page.evaluate(()=>localStorage.getItem('rto_endless_perfect_v1')),null);
  await tap('#nextstage');await running();
  for(let i=0;i<4;i++){assert.equal((await state()).stage,i);await page.evaluate(()=>window.__pauseQA.safe());await paused();await resume();await finish();if(i<3){assert.match(await page.locator('#box').innerText(),new RegExp('Perfect run: '+(i+1)+' / 4'));await tap('#nextstage');await running()}}
- assert((await state()).qualifies);assert.equal(await page.evaluate(()=>localStorage.getItem('rto_endless_unlocked_v1')),'true');
+ assert((await state()).qualifies);assert.equal(await page.evaluate(()=>localStorage.getItem('rto_endless_unlocked_v1')),'true');assert.equal(await page.evaluate(()=>localStorage.getItem('rto_endless_perfect_v1')),'true');
  assert.equal(await page.locator('[data-scores]').isVisible(),false);
  await tap('#endless');await running();await paused();await resume();await paused();await tap('#exitGame');await tap('#confirmExit');
  assert.equal((await state()).running,false);assert(await page.locator('#endless').isVisible());

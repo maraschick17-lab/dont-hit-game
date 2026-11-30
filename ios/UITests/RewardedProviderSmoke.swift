@@ -17,10 +17,29 @@ final class RewardedProviderSmoke: XCTestCase {
         }
         let entry = app.buttons["ENDLESS ORBIT ∞"]
         XCTAssertTrue(entry.waitForExistence(timeout: 25))
+        XCTAssertTrue(app.buttons["PRIVACY"].waitForExistence(timeout: 25), "Bundled page must finish initializing")
+        if !entry.isHittable { app.swipeUp() }
         XCTAssertTrue(entry.isHittable)
         entry.tap()
         let offer = app.buttons["WATCH AD · 40% FUEL"]
-        XCTAssertTrue(offer.waitForExistence(timeout: 25), "Real orbit depletion must expose optional demo offer")
+        let retry = app.buttons["RETRY CONNECTION"]
+        let hud = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "ORBIT ·")).firstMatch
+        let deadline = Date().addingTimeInterval(25)
+        var retried = false
+        var enteredOrbit = false
+        while Date() < deadline && !offer.exists {
+            if hud.exists { enteredOrbit = true }
+            if !retried && retry.exists && retry.isEnabled && retry.isHittable {
+                retried = true
+                retry.tap()
+            }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        if !offer.exists {
+            capture("QA fuel offer missing")
+            print("Actual native orbit entry observed: \\(enteredOrbit); UI: \\(app.debugDescription)")
+        }
+        XCTAssertTrue(offer.exists, "Real orbit depletion must expose optional demo offer")
         let replay = app.buttons["FLY AGAIN ∞"]
         XCTAssertTrue(replay.exists && replay.isEnabled, "Free replay remains available before opt-in")
         let record = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Personal best:")).firstMatch

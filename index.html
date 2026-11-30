@@ -220,7 +220,8 @@ function orbitCollection(){
 
 const reducedMotion=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
 function orbitRecords(){const r=read('rto_endless_records_v1',{});return r&&typeof r==='object'?r:{}}
-function orbitUnlocked(){return read('rto_endless_unlocked_v1',false)===true}
+// Legacy completion alone cannot prove a crash-free campaign. Keep the old save and cosmetics, but require an explicit perfect-run marker.
+function orbitUnlocked(){return read('rto_endless_perfect_v1',false)===true}
 function orbitDestination(distance){let i=0;while(i+1<ORBIT_DESTINATIONS.length&&distance>=ORBIT_DESTINATIONS[i+1].at)i++;return i}
 function orbitLabel(i,distance){return i===ORBIT_DESTINATIONS.length-1&&distance>=520?'GALAXY '+(2+Math.floor((distance-520)/90)):ORBIT_DESTINATIONS[i].name}
 function rememberOrbit(){if(!endless||endless.assisted)return;let e=endless,r=orbitRecords(),n=Math.floor(e.distance);save('rto_endless_records_v1',{distance:Math.max(Number(r.distance)||0,n),seconds:Math.max(Number(r.seconds)||0,Math.floor(e.time)),destroyed:Math.max(Number(r.destroyed)||0,e.destroyed),destination:Math.max(Number(r.destination)||0,e.region)})}
@@ -238,6 +239,7 @@ function campaignVictory(final){
  const total=campaign.reduce((a,b)=>a+b.score,0),seconds=campaign.reduce((a,b)=>a+b.seconds,0),old=read('rto_campaign_records_v1',{})||{},first=!orbitUnlocked();
  save('rto_campaign_records_v1',{score:Math.max(Number(old.score)||0,total),seconds:old.seconds>0?Math.min(old.seconds,seconds):seconds,finishes:(Number(old.finishes)||0)+1});
  save('rto_endless_unlocked_v1',true);
+ save('rto_endless_perfect_v1',true);
  if(first){owned[3]=true;save('dh_owned',owned)}
  box.innerHTML='<div class="orbit-hero" aria-hidden="true"><div class="orbit-ship"><svg viewBox="0 0 42 70"><path d="M21 1 Q34 18 32 45 L42 62 28 58 14 58 0 62 10 45 Q8 18 21 1" fill="#e8f7ff" stroke="#5994c8" stroke-width="2"/><circle cx="21" cy="27" r="7" fill="#348bc7"/><path d="M17 58H25V65H17Z" fill="#85dfff"/></svg></div></div><h1>ORBIT ACHIEVED — YOU WIN!</h1><p class="record-detail">'+total.toLocaleString()+' campaign points · '+seconds.toFixed(1)+'s</p><p class="record-detail">'+(total>(Number(old.score)||0)?'NEW HIGH SCORE · ':'')+(old.seconds>0&&seconds<old.seconds?'NEW FASTEST RUN':'Best time '+Math.min(old.seconds||seconds,seconds).toFixed(1)+'s')+'</p><p>'+ (first?'Gold vehicle unlocked · ':'')+'Endless Orbit awaits. Automatic cannon. Follow the shifting fuel route, dodge armored asteroids, and push toward the next planet.</p><button id="endless">ENTER ENDLESS ORBIT ∞</button><button class="alt" id="nextstage">PLAY AGAIN</button><button class="alt" id="finishgarage">GARAGE</button><button class="alt" data-scores>POST SCORE / LEADERBOARD</button>';
  box.querySelector('#endless').onclick=startEndless;box.querySelector('#nextstage').onclick=start;box.querySelector('#finishgarage').onclick=garage;appendDailyButton();orbitSound();

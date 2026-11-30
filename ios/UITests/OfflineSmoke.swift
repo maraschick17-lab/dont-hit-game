@@ -165,6 +165,12 @@ final class RetentionSmoke: XCTestCase {
         open(["-reset-retention-qa"])
         XCTAssertFalse(endless.exists, "New local save must not skip the campaign")
         app.terminate()
+        open(["-seed-legacy-completion"])
+        XCTAssertFalse(endless.exists, "Legacy completion alone cannot qualify for Endless")
+        app.buttons["GARAGE"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Fuel Credits: 123")).firstMatch.waitForExistence(timeout: 5), "Legacy credits survive")
+        XCTAssertTrue(app.buttons["RED ROCKET — OWNED"].exists, "Legacy earned vehicle survives")
+        app.terminate()
         open(["-seed-retention-unlock"])
         XCTAssertTrue(endless.waitForExistence(timeout: 5), "Fixture represents a previously earned unlock")
         app.buttons["GARAGE"].tap()
@@ -247,9 +253,11 @@ final class NativeCampaignSmoke: XCTestCase {
                     pause.tap()
                     let resume = app.buttons["RESUME"]
                     XCTAssertTrue(resume.waitForExistence(timeout: 5))
-                    let frozen = hud.label
+                    let snapshot = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "QA pause state:")).firstMatch
+                    XCTAssertTrue(snapshot.waitForExistence(timeout: 5), "Read-only live simulation snapshot must be accessible inside pause modal")
+                    let frozen = snapshot.label
                     Thread.sleep(forTimeInterval: 0.5)
-                    XCTAssertEqual(hud.label, frozen, "Native pause must freeze live HUD")
+                    XCTAssertEqual(snapshot.label, frozen, "Native pause must freeze time, progress, fuel, score, movement and obstacles")
                     resume.tap()
                     XCTAssertTrue(pause.waitForExistence(timeout: 8), "Native resume must restore gameplay after reachability")
                 }

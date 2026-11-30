@@ -14,7 +14,17 @@ if(window.__nativeCampaignQAEnabled === true){
   function qaEvent(type){
     canvas.dispatchEvent(new PointerEvent(type,{pointerId:qaPointer,pointerType:'touch',isPrimary:true,bubbles:true,clientX:qaX,clientY:qaY,buttons:type==='pointerup'?0:1}));
   }
+  // A modal hides background HUD elements from iOS accessibility. Expose
+  // a read-only snapshot inside the simulator-only modal, without altering state.
+  const pauseSnapshot=document.createElement('p');
+  pauseSnapshot.hidden=true;
+  pauseLayer.querySelector('div').append(pauseSnapshot);
   setInterval(()=>{
+    pauseSnapshot.hidden=!manualPaused;
+    if(manualPaused){
+      const value='QA pause state: '+JSON.stringify({elapsed,stageProgress,fuel,score,roadOffset,playerPos,objects:objects.map(o=>[o.lane,o.y])});
+      if(pauseSnapshot.textContent!==value)pauseSnapshot.textContent=value;
+    }
     if(!running||endless||manualPaused||networkPaused){
       if(qaStage!==-1){qaEvent('pointerup');qaStage=-1}
       return;
