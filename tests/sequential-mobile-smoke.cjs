@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium, devices } = require('playwright');
 const candidate = fs.readFileSync('index.html','utf8');
-const injection = "window.__qa={state:()=>({stage,running,airScroll,engineStage:engine?.stage,signature:engine?.sources.map(s=>Array.from(s.buffer.getChannelData(0).slice(200,208))),campaign:campaign.map(s=>s.stage),playerPos,targetPos}),complete:()=>{stageProgress=30},fail:()=>crash(true)};draw()})();";
+const injection = "window.__qa={state:()=>({stage,running,airScroll,engineStage:engine?.stage,signature:engine?.sources.map(s=>Array.from(s.buffer.getChannelData(0).slice(200,208))),campaign:campaign.map(s=>s.stage),playerPos,targetPos}),complete:()=>{stageProgress=30},fail:()=>crash(true),collision:()=>{fuel=20;crash(false)},recovery:()=>({freeUsed:campaignRecovery.freeUsed,assisted:campaignRecovery.assisted,fuel,bank,best})};draw()})();";
 assert.equal(candidate.split('draw()})();').length,2);
 assert(!/selectedStage|worldsMenu|data-world|UNLOCK WORLDS/.test(candidate));
 (async()=>{
@@ -79,6 +79,74 @@ assert(!/selectedStage|worldsMenu|data-world|UNLOCK WORLDS/.test(candidate));
    assert.equal(await page.evaluate(()=>localStorage.getItem('dh_world')),'3','legacy save untouched');
    assert.deepEqual(errors,[]);
    console.log(device+': touch steering, legacy saves, sequence, distinct audio buffers, air motion, victory and retry passed');
+   await context.close();
+
+   // Explicit test-only bridge fixture. This tests the mobile UI and game state,
+   // not SDK delivery; the native suite must still observe earned+dismissed.
+   ({context,page}=await newScenario());
+   await page.evaluate(()=>{
+    let calls=0;
+    window.__recoveryFixtureCalls=()=>calls;
+    window.rushNativeRewarded={showFuel:async()=>{
+     calls++;
+     if(calls===1)return false;
+     if(calls===2)throw new Error('fixture: no fill');
+     return true;
+    }};
+   });
+   await tapStage('#play',0);
+   const recovery=()=>page.evaluate(()=>window.__qa.recovery());
+   const collision=async()=>{
+    await page.evaluate(()=>window.__qa.collision());
+    await page.locator('#again').waitFor({state:'visible'});
+   };
+   await collision();
+   assert.equal(await page.locator('#rewardedCrash').count(),0);
+   await tapStage('#freeRecovery',0);
+   assert.equal((await recovery()).freeUsed,true);
+   assert.equal((await recovery()).assisted,true);
+   assert.equal(await page.evaluate(()=>window.__recoveryFixtureCalls()),0);
+   await collision();
+   assert.equal(await page.locator('#freeRecovery').count(),0);
+   const offer=page.locator('#rewardedCrash');
+   for(let attempt=1;attempt<=2;attempt++){
+    await offer.tap();
+    await page.getByText('No reward earned. Retry or start a new run for free.',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await page.evaluate(()=>window.__recoveryFixtureCalls()),attempt);
+    assert.equal((await recovery()).fuel,20);
+    assert.equal((await state()).running,false);
+    assert.equal(await page.locator('#again').isEnabled(),true);
+    assert.equal(await offer.isEnabled(),true);
+   }
+   for(let attempt=3;attempt<=4;attempt++){
+    await offer.tap();
+    await page.getByText('RESUME ASSISTED RUN',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await page.evaluate(()=>window.__recoveryFixtureCalls()),attempt);
+    assert.equal((await recovery()).fuel,40);
+    assert.equal((await state()).running,false);
+    await tapStage('#rewardedCrash',0);
+    assert.equal((await recovery()).assisted,true);
+    if(attempt===3)await collision();
+   }
+   // Finish the assisted campaign via genuine UI transitions with test-only
+   // progress advancement, and assert no legacy score callback or orbit unlock.
+   for(let s=0;s<4;s++){
+    await page.evaluate(()=>window.__qa.complete());
+    await page.locator('#nextstage').waitFor({state:'visible'});
+    if(s<3)await tapStage('#nextstage',s+1);
+   }
+   assert.match(await page.locator('#box h1').innerText(),/ORBIT ACHIEVED — ASSISTED/);
+   assert.equal(await page.evaluate(()=>window.__qaFinish===undefined),true);
+   assert.equal(await page.locator('#endless').count(),0);
+   await tapStage('#nextstage',0);
+   assert.equal((await recovery()).freeUsed,false);
+   assert.equal((await recovery()).assisted,false);
+   await collision();
+   assert.equal(await page.locator('#freeRecovery').count(),1);
+   await tapStage('#again',0);
+   assert.equal((await recovery()).freeUsed,false);
+   assert.deepEqual(errors,[]);
+   console.log(device+': recovery UI fixture: free first, declined/no-fill, two separate earned resumes, assisted score isolation, free restart passed');
    await context.close();
   }
 
