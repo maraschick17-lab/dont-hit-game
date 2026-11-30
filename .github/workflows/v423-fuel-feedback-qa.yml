@@ -25,3 +25,4 @@ jobs:
       - run: node tests/endless-orbit-smoke.cjs
       - run: node tests/sequential-mobile-smoke.cjs
       - run: node tests/daily-campaign-mobile.cjs
+      - run: node tests/pause-perfect-mobile.cjs

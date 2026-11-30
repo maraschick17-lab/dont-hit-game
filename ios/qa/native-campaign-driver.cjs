@@ -15,7 +15,7 @@ if(window.__nativeCampaignQAEnabled === true){
     canvas.dispatchEvent(new PointerEvent(type,{pointerId:qaPointer,pointerType:'touch',isPrimary:true,bubbles:true,clientX:qaX,clientY:qaY,buttons:type==='pointerup'?0:1}));
   }
   setInterval(()=>{
-    if(!running||endless){
+    if(!running||endless||manualPaused||networkPaused){
       if(qaStage!==-1){qaEvent('pointerup');qaStage=-1}
       return;
     }
@@ -56,7 +56,7 @@ const rewardDriver = `
 if(window.rushNativeRewarded){
   const rewardFixture = new WeakMap();
   setInterval(()=>{
-    if(!running || !endless || networkPaused)return;
+    if(!running || !endless || networkPaused || manualPaused)return;
     let phase=rewardFixture.get(endless);
     if(!phase && !endless.assisted && endless.time>=1){
       rewardFixture.set(endless,{at:endless.time,count:1});

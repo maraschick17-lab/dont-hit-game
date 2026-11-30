@@ -24,34 +24,11 @@ final class OfflineSmoke: XCTestCase {
         capture.lifetime = .keepAlways
         add(capture)
 
-        openScoreboard(app)
-        let unavailable = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Scores unavailable")).firstMatch
-        XCTAssertTrue(unavailable.waitForExistence(timeout: 10), "Offline board must fail honestly")
-        // A prior real campaign can leave a pending finish, making the modal
-        // taller than the viewport. Exercise real scrolling, not JS dismissal.
-        let back = app.buttons["BACK"]
-        XCTAssertTrue(back.waitForExistence(timeout: 5))
-        // WebKit may focus the visible initials input when the dialog opens.
-        // The native keyboard then covers Back even when XCTest reports it
-        // hittable. Dismiss the real keyboard via its accessory Done button.
-        func dismissInitialsKeyboard() {
-            let done = app.toolbars.buttons["Done"].firstMatch
-            if done.exists {
-                XCTAssertTrue(done.isHittable, "Initials keyboard Done must be reachable")
-                done.tap()
-                let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: done)
-                XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 8), .completed, "Initials keyboard must dismiss")
-            }
-        }
-        dismissInitialsKeyboard()
-        if !back.isHittable { app.swipeUp(); dismissInitialsKeyboard() }
-        if !back.isHittable { app.swipeUp(); dismissInitialsKeyboard() }
-        XCTAssertTrue(back.isHittable, "Leaderboard Back must be reachable with a pending finish")
-        back.tap()
-        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: back)
-        let didClose = XCTWaiter.wait(for: [closed], timeout: 10) == .completed
-        if !didClose { print("Leaderboard Back did not dismiss after touch: \(app.debugDescription)") }
-        XCTAssertTrue(didClose, "Leaderboard must dismiss before gameplay")
+        XCTAssertTrue(app.buttons["PRIVACY"].waitForExistence(timeout: 25), "Bundled UI must initialize")
+        XCTAssertFalse(app.buttons["GLOBAL LEADERBOARD"].exists, "Unsupported offline board must be hidden, not broken")
+        XCTAssertTrue(app.buttons["GARAGE"].exists, "Local gameplay and records remain available")
+        // The separate isolated HTTP and production read-only tests retain
+        // real modal, keyboard, retry and transport assertions.
         XCTAssertTrue(play.waitForExistence(timeout: 10))
         play.tap()
         let hud = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "ROAD")).firstMatch
@@ -233,7 +210,7 @@ final class NativeCampaignSmoke: XCTestCase {
         }
         var lastFailure = "campaign did not start"
         for attempt in 1...2 {
-            app.launchArguments = ["-retention-qa", "-reset-retention-qa", "-native-campaign-qa"]
+            app.launchArguments = ["-retention-qa", "-reset-retention-qa", "-native-campaign-qa", "-isolated-scores"]
             app.launch()
             XCTAssertTrue(play.waitForExistence(timeout: 25))
             XCTAssertFalse(endless.exists, "Fresh save must not skip campaign")
@@ -264,6 +241,18 @@ final class NativeCampaignSmoke: XCTestCase {
                     break
                 }
                 capture("Native campaign attempt \(attempt) stage \(stage)")
+                if stage == 0 {
+                    let pause = app.buttons["PAUSE GAME"]
+                    XCTAssertTrue(pause.waitForExistence(timeout: 5))
+                    pause.tap()
+                    let resume = app.buttons["RESUME"]
+                    XCTAssertTrue(resume.waitForExistence(timeout: 5))
+                    let frozen = hud.label
+                    Thread.sleep(forTimeInterval: 0.5)
+                    XCTAssertEqual(hud.label, frozen, "Native pause must freeze live HUD")
+                    resume.tap()
+                    XCTAssertTrue(pause.waitForExistence(timeout: 8), "Native resume must restore gameplay after reachability")
+                }
                 let next = app.buttons[stage == 3 ? "PLAY AGAIN" : "NEXT STAGE"]
                 let crash = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "TRY AGAIN")).firstMatch
                 let deadline = Date().addingTimeInterval(70)
