@@ -1,0 +1,68 @@
+name: Native connectivity bridge diagnosis (unsigned)
+on:
+  push:
+    branches: [engineering/native-connectivity-trace]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  large-connectivity-trace:
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify observational trace and exact native source
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tests/native-network-trace.cjs
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          test "${sdk%%.*}" -ge 26
+          command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          mkdir -p ios/App/Web ios/App/Assets.xcassets/AppIcon.appiconset
+          cp index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt ios/App/Web/
+          cp ios/approved-app-icon.png ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          python3 - <<'PY'
+          import json, pathlib
+          root=pathlib.Path('ios/App/Assets.xcassets')
+          (root/'Contents.json').write_text(json.dumps({'info':{'author':'xcode','version':1}}))
+          (root/'AppIcon.appiconset/Contents.json').write_text(json.dumps({'images':[{'filename':'AppIcon.png','idiom':'universal','platform':'ios','size':'1024x1024'}],'info':{'author':'xcode','version':1}}))
+          PY
+          ! grep -Fq '__nativeCampaignQAEnabled' index.html
+          node ios/qa/native-campaign-driver.cjs ios/App/Web/index.html
+          git diff --exit-code -- index.html leaderboard.js
+          (cd ios && xcodegen generate)
+      - name: Select and verify the actual large simulator destination
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ios/qa/select-simulator.py --self-test
+          device="$(python3 ios/qa/select-simulator.py 'iPhone 17 Pro Max')"
+          printf 'RTO_QA_DEVICE=%s\n' "$device" >> "$GITHUB_ENV"
+      - name: Exercise the unchanged actual campaign and preserve boundary timing
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          xcodebuild -project ios/RushToOrbit.xcodeproj -scheme RushToOrbit -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$RTO_QA_DEVICE" -derivedDataPath ios/ConnectivityDerivedData -resultBundlePath ios/ConnectivityCapture.xcresult CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO -only-testing:RushToOrbitUITests/NativeCampaignSmoke/testNativeFourStageCampaignEarnsUnlock test 2>&1 | tee /tmp/rto-connectivity-test.log
+          test_status=${PIPESTATUS[0]}
+          set -e
+          xcrun simctl spawn "$RTO_QA_DEVICE" log show --style compact --last 30m --predicate 'subsystem == "com.maraschick.rushtoorbit.qa"' > /tmp/rto-connectivity-oslog.txt 2>&1 || true
+          xcrun xcresulttool export diagnostics --path ios/ConnectivityCapture.xcresult --output-path /tmp/rto-connectivity-diagnostics || true
+          xcrun xcresulttool export attachments --path ios/ConnectivityCapture.xcresult --output-path /tmp/rto-connectivity-attachments || true
+          exit "$test_status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rush-native-connectivity-boundaries
+          path: |
+            /tmp/rto-connectivity-test.log
+            /tmp/rto-connectivity-oslog.txt
+            /tmp/rto-connectivity-diagnostics/
+            /tmp/rto-connectivity-attachments/
+            ios/ConnectivityCapture.xcresult/
+          retention-days: 7
+          if-no-files-found: warn

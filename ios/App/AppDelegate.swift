@@ -69,6 +69,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     private var isolatedScores: Bool { scoreMode == .isolated }
     #if DEBUG && targetEnvironment(simulator)
     private static let qaLog = Logger(subsystem: "com.maraschick.rushtoorbit.qa", category: "score-transport")
+    private var qaReachabilityID = 0
     #endif
     // file:// localStorage has no guaranteed persistent origin across launches.
     // Keep only the pending campaign in a small atomic native file; all other
@@ -263,7 +264,49 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             let startupTrace = #"""
             Object.defineProperty(window, '__nativeCampaignQAEnabled', {value:true});
             (() => {
-              const report = event => window.webkit.messageHandlers.qaStartup.postMessage(event).catch(()=>{});
+              const report = event => {
+                try { Promise.resolve(window.webkit.messageHandlers.qaStartup.postMessage(event)).catch(()=>{}); } catch (_) {}
+              };
+              // QA_NETWORK_TRACE_BEGIN
+              function observeNativeConnectivity(report) {
+                let sequence=0;
+                const trace=(event,probe,detail)=>{
+                  try { report({event,probe,at:Date.now(),detail}); } catch (_) {}
+                };
+                const originalFetch=window.fetch;
+                const marker=new URL('reachability.txt',window.location.href);
+                window.fetch=function(input,options) {
+                  let candidate;
+                  try { candidate=new URL(typeof input==='string'?input:input.url,window.location.href); } catch (_) {}
+                  if(!candidate || candidate.protocol!=='file:' || candidate.pathname!==marker.pathname) {
+                    return Reflect.apply(originalFetch,this,arguments);
+                  }
+                  const probe=++sequence;
+                  trace('probe-start',probe,window.navigator.onLine===false?'offline':'online');
+                  try {
+                    if(options?.signal?.aborted)trace('probe-abort',probe,'aborted');
+                    else options?.signal?.addEventListener('abort',()=>trace('probe-abort',probe,'aborted'),{once:true});
+                  } catch (_) {}
+                  let result;
+                  try { result=Reflect.apply(originalFetch,this,arguments); }
+                  catch(error) {
+                    trace('probe-rejection',probe,error?.name==='AbortError'?'AbortError':'other');
+                    throw error;
+                  }
+                  result.then(
+                    response=>trace('probe-response',probe,response.ok?'ok':'not-ok'),
+                    error=>trace('probe-rejection',probe,error?.name==='AbortError'?'AbortError':'other')
+                  );
+                  // Observation returns the original promise and never reads the
+                  // response body, alters deadlines, or supplies connectivity.
+                  return result;
+                };
+                window.addEventListener('offline',()=>trace('window-offline',0,'offline'));
+                window.addEventListener('online',()=>trace('window-online',0,'online'));
+                document.addEventListener('visibilitychange',()=>trace('visibility',0,document.hidden?'hidden':'visible'));
+                return trace;
+              }
+              // QA_NETWORK_TRACE_END
               for (const type of ['pointerdown','pointerup','click']) {
                 document.addEventListener(type, e => {
                   if (e.target instanceof Element && e.target.closest('#play')) report(type);
@@ -272,9 +315,14 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
               window.addEventListener('error', () => report('script-error'));
               window.addEventListener('unhandledrejection', () => report('promise-error'));
               document.addEventListener('DOMContentLoaded', () => {
+                const networkTrace=observeNativeConnectivity(report);
                 report(typeof document.getElementById('play')?.onclick === 'function' ? 'ready-bound' : 'ready-unbound');
                 const gate = document.getElementById('networkGate');
-                if (gate) new MutationObserver(() => report(gate.style.display === 'none' ? 'gate-hidden' : 'gate-visible'))
+                if (gate) new MutationObserver(() => {
+                  const event=gate.style.display === 'none' ? 'gate-hidden' : 'gate-visible';
+                  report(event);
+                  networkTrace(event,0,window.navigator.onLine===false?'offline':'online');
+                })
                   .observe(gate, {attributes:true,attributeFilter:['style']});
               }, {once:true});
             })();
@@ -400,9 +448,23 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             return
         }
         gameURL = url
+        #if DEBUG && targetEnvironment(simulator)
+        let traceConnectivity = retentionQA && ProcessInfo.processInfo.arguments.contains("-native-campaign-qa")
+        #endif
         pathMonitor.pathUpdateHandler = { [weak self] path in
+            #if DEBUG && targetEnvironment(simulator)
+            if traceConnectivity {
+                let status = path.status == .satisfied ? "satisfied" : path.status == .requiresConnection ? "requires-connection" : "unsatisfied"
+                Self.qaLog.notice("Campaign network path: \(status, privacy: .public)")
+            }
+            #endif
             if path.status != .satisfied {
-                DispatchQueue.main.async { self?.web.evaluateJavaScript("window.dispatchEvent(new Event('offline'))", completionHandler: nil) }
+                DispatchQueue.main.async {
+                    #if DEBUG && targetEnvironment(simulator)
+                    if traceConnectivity { Self.qaLog.notice("Campaign network path: delivering offline event") }
+                    #endif
+                    self?.web.evaluateJavaScript("window.dispatchEvent(new Event('offline'))", completionHandler: nil)
+                }
             }
         }
         pathMonitor.start(queue: DispatchQueue(label: "rto.network-path"))
@@ -445,8 +507,24 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         #if DEBUG && targetEnvironment(simulator)
         if message.name == "qaStartup" {
             guard retentionQA, ProcessInfo.processInfo.arguments.contains("-native-campaign-qa"),
-                  message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL,
-                  let event = message.body as? String,
+                  message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL else {
+                replyHandler(nil, "Invalid QA origin"); return
+            }
+            if let trace = message.body as? [String: Any] {
+                guard trace.keys.sorted() == ["at", "detail", "event", "probe"],
+                      let event = trace["event"] as? String,
+                      ["probe-start", "probe-abort", "probe-response", "probe-rejection", "window-offline", "window-online", "visibility", "gate-hidden", "gate-visible"].contains(event),
+                      let probe = trace["probe"] as? Int, (0...100000).contains(probe),
+                      let at = trace["at"] as? Double, at.isFinite, at >= 0, at < 1e15,
+                      let detail = trace["detail"] as? String,
+                      ["online", "offline", "ok", "not-ok", "aborted", "AbortError", "other", "hidden", "visible"].contains(detail) else {
+                    replyHandler(nil, "Invalid QA trace"); return
+                }
+                Self.qaLog.notice("Campaign network JS: event=\(event, privacy: .public) probe=\(probe, privacy: .public) at=\(at, privacy: .public) detail=\(detail, privacy: .public)")
+                replyHandler(true, nil)
+                return
+            }
+            guard let event = message.body as? String,
                   ["pointerdown", "pointerup", "click", "script-error", "promise-error", "ready-bound", "ready-unbound", "gate-hidden", "gate-visible"].contains(event) else {
                 replyHandler(nil, "Invalid QA event"); return
             }
@@ -462,17 +540,26 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             #if DEBUG && targetEnvironment(simulator)
             // Default debug launch exercises the offline interlock; retention QA uses real HTTPS.
             if scoreMode == .offline && !retentionQA { replyHandler(false, nil); return }
+            qaReachabilityID += 1
+            let probeID = qaReachabilityID
+            let traceProbe = retentionQA && ProcessInfo.processInfo.arguments.contains("-native-campaign-qa")
+            if traceProbe { Self.qaLog.notice("Campaign reachability start: probe=\(probeID, privacy: .public)") }
             #endif
             var request = URLRequest(url: reachabilityURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2.5)
             request.httpMethod = "GET"
             reachabilitySession.dataTask(with: request) { data, response, error in
                 let ok = error == nil && (response as? HTTPURLResponse)?.statusCode == 200 && response?.url == self.reachabilityURL && data.map { $0.count <= 128 && String(data: $0, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "rush-to-orbit-online-v1" } == true
                 #if DEBUG && targetEnvironment(simulator)
-                if ProcessInfo.processInfo.arguments.contains("-native-campaign-qa") {
-                    Self.qaLog.notice("Campaign reachability trace: ok=\(ok, privacy: .public) status=\((response as? HTTPURLResponse)?.statusCode ?? 0, privacy: .public)")
+                if traceProbe {
+                    Self.qaLog.notice("Campaign reachability trace: ok=\(ok, privacy: .public) status=\((response as? HTTPURLResponse)?.statusCode ?? 0, privacy: .public) probe=\(probeID, privacy: .public)")
                 }
                 #endif
-                DispatchQueue.main.async { replyHandler(ok, nil) }
+                DispatchQueue.main.async {
+                    #if DEBUG && targetEnvironment(simulator)
+                    if traceProbe { Self.qaLog.notice("Campaign reachability reply: probe=\(probeID, privacy: .public) ok=\(ok, privacy: .public)") }
+                    #endif
+                    replyHandler(ok, nil)
+                }
             }.resume()
             return
         }
