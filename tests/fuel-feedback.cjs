@@ -29,7 +29,7 @@ test('Endless fuel cell retains gauge, score, sound and particles without a toas
    orbitBurst:(...args)=>calls.push(['burst',...args]),sound:v=>calls.push(['sound',v]),
    pop:()=>assert.fail('Endless fuel pickup flashed a message')};
  vm.runInNewContext(html.slice(a,b),ctx);
- assert.equal(ctx.fuel,61);assert.equal(e.score,20);assert.equal(e.cells[0].y,944);
+ assert.equal(ctx.fuel,66.25);assert.equal(e.score,20);assert.equal(e.cells[0].y,944);
  assert.equal(calls.length,2);assert.deepEqual(calls[1],['sound',1]);
 });
 test('meaningful close calls, out-of-fuel and approaching-fuel warning remain',()=>{

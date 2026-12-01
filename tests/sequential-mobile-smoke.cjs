@@ -2,8 +2,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium, devices } = require('playwright');
+const {chooseCampaignTarget} = require('../ios/qa/campaign-steering.cjs');
 const candidate = fs.readFileSync('index.html','utf8');
-const injection = "window.__qa={state:()=>({stage,running,airScroll,engineStage:engine?.stage,signature:engine?.sources.map(s=>Array.from(s.buffer.getChannelData(0).slice(200,208))),campaign:campaign.map(s=>s.stage),playerPos,targetPos}),complete:()=>{stageProgress=30},fail:()=>crash(true)};draw()})();";
+const injection = "window.__qa={state:()=>({stage,running,airScroll,engineStage:engine?.stage,signature:engine?.sources.map(s=>Array.from(s.buffer.getChannelData(0).slice(200,208))),campaign:campaign.map(s=>s.stage),playerPos,targetPos}),complete:()=>{stageProgress=30},fail:()=>crash(true),collision:()=>{fuel=20;crash(false)},recovery:()=>({freeUsed:campaignRecovery.freeUsed,assisted:campaignRecovery.assisted,fuel,bank,best})};draw()})();";
 assert.equal(candidate.split('draw()})();').length,2);
 assert(!/selectedStage|worldsMenu|data-world|UNLOCK WORLDS/.test(candidate));
 (async()=>{
@@ -80,6 +81,74 @@ assert(!/selectedStage|worldsMenu|data-world|UNLOCK WORLDS/.test(candidate));
    assert.deepEqual(errors,[]);
    console.log(device+': touch steering, legacy saves, sequence, distinct audio buffers, air motion, victory and retry passed');
    await context.close();
+
+   // Explicit test-only bridge fixture. This tests the mobile UI and game state,
+   // not SDK delivery; the native suite must still observe earned+dismissed.
+   ({context,page}=await newScenario());
+   await page.evaluate(()=>{
+    let calls=0;
+    window.__recoveryFixtureCalls=()=>calls;
+    window.rushNativeRewarded={showFuel:async()=>{
+     calls++;
+     if(calls===1)return false;
+     if(calls===2)throw new Error('fixture: no fill');
+     return true;
+    }};
+   });
+   await tapStage('#play',0);
+   const recovery=()=>page.evaluate(()=>window.__qa.recovery());
+   const collision=async()=>{
+    await page.evaluate(()=>window.__qa.collision());
+    await page.locator('#again').waitFor({state:'visible'});
+   };
+   await collision();
+   assert.equal(await page.locator('#rewardedCrash').count(),0);
+   await tapStage('#freeRecovery',0);
+   assert.equal((await recovery()).freeUsed,true);
+   assert.equal((await recovery()).assisted,true);
+   assert.equal(await page.evaluate(()=>window.__recoveryFixtureCalls()),0);
+   await collision();
+   assert.equal(await page.locator('#freeRecovery').count(),0);
+   const offer=page.locator('#rewardedCrash');
+   for(let attempt=1;attempt<=2;attempt++){
+    await offer.tap();
+    await page.getByText('No reward earned. Retry or start a new run for free.',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await page.evaluate(()=>window.__recoveryFixtureCalls()),attempt);
+    assert.equal((await recovery()).fuel,20);
+    assert.equal((await state()).running,false);
+    assert.equal(await page.locator('#again').isEnabled(),true);
+    assert.equal(await offer.isEnabled(),true);
+   }
+   for(let attempt=3;attempt<=4;attempt++){
+    await offer.tap();
+    await page.getByText('RESUME ASSISTED RUN',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await page.evaluate(()=>window.__recoveryFixtureCalls()),attempt);
+    assert.equal((await recovery()).fuel,40);
+    assert.equal((await state()).running,false);
+    await tapStage('#rewardedCrash',0);
+    assert.equal((await recovery()).assisted,true);
+    if(attempt===3)await collision();
+   }
+   // Finish the assisted campaign via genuine UI transitions with test-only
+   // progress advancement, and assert no legacy score callback or orbit unlock.
+   for(let s=0;s<4;s++){
+    await page.evaluate(()=>window.__qa.complete());
+    await page.locator('#nextstage').waitFor({state:'visible'});
+    if(s<3)await tapStage('#nextstage',s+1);
+   }
+   assert.match(await page.locator('#box h1').innerText(),/ORBIT ACHIEVED — ASSISTED/);
+   assert.equal(await page.evaluate(()=>window.__qaFinish===undefined),true);
+   assert.equal(await page.locator('#endless').count(),0);
+   await tapStage('#nextstage',0);
+   assert.equal((await recovery()).freeUsed,false);
+   assert.equal((await recovery()).assisted,false);
+   await collision();
+   assert.equal(await page.locator('#freeRecovery').count(),1);
+   await tapStage('#again',0);
+   assert.equal((await recovery()).freeUsed,false);
+   assert.deepEqual(errors,[]);
+   console.log(device+': recovery UI fixture: free first, declined/no-fill, two separate earned resumes, assisted score isolation, free restart passed');
+   await context.close();
   }
 
  // Real-duration campaign: only observe state, steer via actual touch events.
@@ -89,7 +158,7 @@ assert(!/selectedStage|worldsMenu|data-world|UNLOCK WORLDS/.test(candidate));
   const context=await browser.newContext({...devices['iPhone 13'],defaultBrowserType:'chromium'});
   const page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(String(e)));
-  const observer="window.__observe=()=>({stage,running,stageProgress,fuel,elapsed,speed,playerPos,targetPos,playerY,W,H,laneW,objects:objects.map(o=>({lane:o.lane,y:o.y,type:o.type,closing:trafficClosingFactor(o),dest:o.dest})),campaign:campaign.map(s=>({...s}))});draw()})();";
+  const observer="window.__observe=()=>({stage,running,stageProgress,fuel,elapsed,speed,playerPos,targetPos,playerY,W,H,laneW,shiftTime:TRAFFIC_SHIFT_TIME,objects:objects.map(o=>({lane:o.lane,y:o.y,type:o.type,closing:trafficClosingFactor(o),dest:o.dest,from:o.from,signal:o.signal,swapAt:o.swapAt})),campaign:campaign.map(s=>({...s}))});draw()})();";
   await page.route('**/*',async route=>{if(new URL(route.request().url()).pathname==='/reachability.txt')return route.fulfill({contentType:'text/plain',body:'rush-to-orbit-online-v1\n'});
    const url=route.request().url();
    if(url==='http://127.0.0.1:4173/')return route.fulfill({contentType:'text/html',body:candidate.replace('draw()})();',observer)});
@@ -107,44 +176,27 @@ assert(!/selectedStage|worldsMenu|data-world|UNLOCK WORLDS/.test(candidate));
     let s=await state(),x=s.W/2,y=s.H*.78;
     const started=Date.now();
     await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
-    let previous=-1;
+    let previous=-1, inputDelay=.08;
+    const trace=[];
     while((s=await state()).running){
      assert(Date.now()-started<65000,'real-duration stage exceeded 65 seconds');
-     const py=s.H*s.playerY;
-     // Simulate a cautious player: prefer the spaces between lanes when not
-     // collecting fuel. Estimate future gaps, including the steering path.
-     const choices=[0,.5,1,1.5,2].map(p=>{
-      let score=-.8*Math.abs(p-s.targetPos)+(p%1?.35:0);
-      const rate=s.stage===0?13:22;
-      for(const o of s.objects){
-       const v=Math.max(1,s.speed*o.closing);
-       if(o.type==='car'){
-        for(let t=0;t<=.85;t+=.04){
-         const player=p+(s.playerPos-p)*Math.exp(-rate*t);
-         const gap=Math.abs(o.y+v*t-py);
-         const lateral=Math.min(Math.abs(o.lane-player),o.dest===undefined?Infinity:Math.abs(o.dest-player));
-         if(gap<58&&lateral<.40)score-=100*(1-t*.5);
-        }
-       }else{
-        const eta=(py-o.y)/v;
-        if(eta>=-.025&&eta<.85&&Math.abs(o.lane-p)<.15){
-         const reachable=Math.abs(p-s.playerPos)*Math.exp(-rate*Math.max(0,eta))<.33;
-         if(reachable)score+=(s.fuel<90?15:2)/(1+eta*2);
-        }
-       }
-      }
-      return {p,score};
-     }).sort((a,b)=>b.score-a.score);
-     const p=choices[0].p;
+     const decision=chooseCampaignTarget(s,inputDelay), p=decision.p;
+     trace.push({wall:Date.now()-started,state:s,decision,inputDelay});
+     if(trace.length>20)trace.shift();
      if(Math.abs(p-s.targetPos)>.015){
       x+=(p-s.targetPos)*s.laneW/1.35;
+      const dispatched=Date.now();
       await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y}]});
+      inputDelay=Math.max(.04,Math.min(.2,(Date.now()-dispatched)/1000+.04));
      }
      const tick=Math.floor(s.stageProgress/5);
      if(tick!==previous){previous=tick;console.log('Real campaign stage',stage,'progress',s.stageProgress.toFixed(1),'fuel',s.fuel.toFixed(1));}
      await pause(45);
     }
     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    if(s.campaign.length!==stage+1){
+     console.error('Real campaign collision trace',JSON.stringify({trace,final:s}));
+    }
     assert(s.campaign.length===stage+1,'real campaign crashed at stage '+stage+' progress '+s.stageProgress.toFixed(2)+' fuel '+s.fuel.toFixed(2));
     assert(s.campaign[stage].seconds>=29.9,'stage was not completed in real game time');
     await page.locator('#nextstage').waitFor({state:'visible'});
