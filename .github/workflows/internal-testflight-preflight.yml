@@ -1,0 +1,34 @@
+name: Internal TestFlight physical ad QA packaging preflight (unsigned)
+on:
+  push:
+    branches: [engineering/internal-testflight-handoff]
+permissions:
+  contents: read
+jobs:
+  unsigned-preflight:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify scripts and run regression checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          bash -n ios/prepare-testflight.sh
+          bash -n ios/sign-upload-testflight.sh
+          grep -Fq "'testFlightInternalTestingOnly':True" ios/sign-upload-testflight.sh
+          node --test tests/native-save-layout.cjs tests/rewarded-fuel.cjs tests/leaderboard-recovery.cjs tests/campaign-steering.cjs
+      - name: Match exact tested QA tree and compile proposed build 8
+        run: bash ios/prepare-testflight.sh "$PWD/ios/approved-app-icon.png" 8
+      - name: Verify Xcode supports internal-only distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -help > /tmp/xcode-help.txt 2>&1
+          grep -F 'testFlightInternalTestingOnly' /tmp/xcode-help.txt
+          echo 'Unsigned build 8 only; no signing, no upload, no Apple build number reserved.'

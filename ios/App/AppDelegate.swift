@@ -1,5 +1,6 @@
 import UIKit
 import WebKit
+import Network
 #if DEBUG && targetEnvironment(simulator)
 import OSLog
 #endif
@@ -28,17 +29,36 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 }
 
-// Bundle-only WebKit navigation; the native score bridge is the sole network route.
+// Bundle-only WebKit navigation; fixed native score and reachability bridges are the only network routes.
 final class GameController: UIViewController, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, URLSessionTaskDelegate {
     private var web: WKWebView!
     private var gameURL: URL?
+    private let pathMonitor = NWPathMonitor()
+    private let reachabilityURL = URL(string: "https://dont-hit-game.onrender.com/reachability.txt")!
+    private lazy var reachabilitySession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 2.5
+        config.timeoutIntervalForResource = 2.7
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    }()
     private let impact = UIImpactFeedbackGenerator(style: .medium)
+    private let rewardedAds = RewardedAds()
+    private static let adBridge = """
+    if (!window.rushNativeRewarded) Object.defineProperty(window, 'rushNativeRewarded', {value:Object.freeze({
+      showFuel:()=>window.webkit.messageHandlers.rewardedFuel.postMessage({}),
+      privacy:()=>window.webkit.messageHandlers.rewardedPrivacy.postMessage({}),
+      privacyRequired:()=>window.webkit.messageHandlers.rewardedPrivacyStatus.postMessage({})
+    })});
+    """
 
     private enum ScoreMode: String { case offline, isolated, liveReadOnly, live }
 
     // Debug fixtures and live read-only QA cannot write production scores.
     // Only a release build on a physical device enables production POST.
     private var scoreMode: ScoreMode {
+        if RewardedAds.physicalQA { return .offline }
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-isolated-scores") { return .isolated }
         if ProcessInfo.processInfo.arguments.contains("-production-score-read-only") { return .liveReadOnly }
@@ -55,6 +75,10 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     // Keep only the pending campaign in a small atomic native file; all other
     // storage keys retain their existing behavior. QA data never shares this file.
     private var pendingURL: URL? {
+        if RewardedAds.physicalQA {
+            return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+                .appendingPathComponent("pending-campaign-physical-ad-qa.json")
+        }
         let name: String
         switch scoreMode {
         case .isolated: name = "pending-campaign-qa.json"
@@ -68,9 +92,11 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     // Only existing local game keys; never includes score submission payloads.
     private static let gameKeys: Set<String> = [
         "dh_bank", "dh_best", "dh_owned", "dh_mute",
-        "rto_endless_records_v1", "rto_endless_unlocked_v1", "rto_campaign_records_v1"
+        "rto_endless_records_v1", "rto_endless_unlocked_v1", "rto_endless_perfect_v1", "rto_campaign_records_v1",
+        "rto_daily_records_v1", "rto_orbit_livery_v1"
     ]
     private var retentionQA: Bool {
+        if RewardedAds.physicalQA { return true }
         #if DEBUG && targetEnvironment(simulator)
         return ProcessInfo.processInfo.arguments.contains("-retention-qa")
         #else
@@ -78,7 +104,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         #endif
     }
     private var gameSaveURL: URL? {
-        let name = retentionQA ? "game-save-retention-qa.json" : "game-save-v1.json"
+        let name = RewardedAds.physicalQA ? "game-save-physical-ad-qa.json" : (retentionQA ? "game-save-retention-qa.json" : "game-save-v1.json")
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent(name)
     }
@@ -115,7 +141,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         if isolatedScores && ProcessInfo.processInfo.arguments.contains("-seed-isolated-valid") {
             fixtureSeed = """
             savePending(JSON.stringify({
-              id:'00000000-0000-4000-8000-000000000001', initials:'QA',
+              id:'00000000-0000-4000-8000-000000000001',
               stages:[0,1,2,3].map(stage => ({stage,score:1500,ms:30000}))
             }));
             """
@@ -136,9 +162,12 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         if retentionQA {
             if ProcessInfo.processInfo.arguments.contains("-reset-retention-qa") {
                 try? writeGameValues([:])
+            } else if ProcessInfo.processInfo.arguments.contains("-seed-legacy-completion") {
+                // Legacy completion has no reliable perfect-run evidence.
+                try? writeGameValues(["rto_endless_unlocked_v1": "true", "dh_bank": "123", "dh_owned": "[true,true,false,false]", "dh_mute": "false"])
             } else if ProcessInfo.processInfo.arguments.contains("-seed-retention-unlock") {
-                // Local fixture only, no campaign submission or network access.
-                try? writeGameValues(["rto_endless_unlocked_v1": "true", "dh_mute": "false"])
+                // Local fixture represents an explicitly proven perfect run only.
+                try? writeGameValues(["rto_endless_unlocked_v1": "true", "rto_endless_perfect_v1": "true", "dh_mute": "false"])
             }
         }
         #endif
@@ -148,7 +177,8 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         (() => {
           // Exact endpoint only; Swift independently enforces the destination and verb.
           const mode = '\(scoreMode.rawValue)';
-          const gameKeys = new Set(['dh_bank','dh_best','dh_owned','dh_mute','rto_endless_records_v1','rto_endless_unlocked_v1','rto_campaign_records_v1']);
+          Object.defineProperty(window, 'rushScoreMode', {value: mode});
+          const gameKeys = new Set(['dh_bank','dh_best','dh_owned','dh_mute','rto_endless_records_v1','rto_endless_unlocked_v1','rto_endless_perfect_v1','rto_campaign_records_v1','rto_daily_records_v1','rto_orbit_livery_v1']);
           let gameValues = {};
           try {
             const storedGame = '\(savedGame)';
@@ -190,6 +220,15 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
           const originalFetch = window.fetch.bind(window);
           window.fetch = (input, options) => {
             const value = typeof input === 'string' ? input : input.url;
+            const localMarker = new URL('reachability.txt', location.href);
+            const candidate = new URL(value, location.href);
+            if (candidate.protocol === 'file:' && candidate.pathname === localMarker.pathname && (options?.method || 'GET') === 'GET') {
+              if (options?.signal?.aborted) return Promise.reject(new DOMException('Aborted','AbortError'));
+              return window.webkit.messageHandlers.nativeReachability.postMessage({}).then(ok => {
+                if (options?.signal?.aborted) throw new DOMException('Aborted','AbortError');
+                return new Response(ok ? 'rush-to-orbit-online-v1' : '', {status:ok ? 200 : 503});
+              });
+            }
             if (mode !== 'offline' && value === scoreEndpoint) {
               const method = options?.method || 'GET';
               if (method !== 'GET' && (method !== 'POST' || mode === 'liveReadOnly')) return Promise.reject(new TypeError('Unsupported score method'));
@@ -226,15 +265,133 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         """
         #if DEBUG && targetEnvironment(simulator)
         if retentionQA && ProcessInfo.processInfo.arguments.contains("-native-campaign-qa") {
+            config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "qaStartup")
+            let startupTrace = #"""
+            Object.defineProperty(window, '__nativeCampaignQAEnabled', {value:true});
+            (() => {
+              const report = event => window.webkit.messageHandlers.qaStartup.postMessage(event).catch(()=>{});
+              for (const type of ['pointerdown','pointerup','click']) {
+                document.addEventListener(type, e => {
+                  if (e.target instanceof Element && e.target.closest('#play')) report(type);
+                }, true);
+              }
+              window.addEventListener('error', () => report('script-error'));
+              window.addEventListener('unhandledrejection', () => report('promise-error'));
+              document.addEventListener('DOMContentLoaded', () => {
+                report(typeof document.getElementById('play')?.onclick === 'function' ? 'ready-bound' : 'ready-unbound');
+                const gate = document.getElementById('networkGate');
+                if (gate) new MutationObserver(() => report(gate.style.display === 'none' ? 'gate-hidden' : 'gate-visible'))
+                  .observe(gate, {attributes:true,attributeFilter:['style']});
+              }, {once:true});
+            })();
+            """#
             config.userContentController.addUserScript(WKUserScript(
-                source: "Object.defineProperty(window, '__nativeCampaignQAEnabled', {value:true})",
-                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+                source: startupTrace, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         #endif
         config.userContentController.addUserScript(WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+
+        // Bundled native-only information, available without reaching a server.
+        // Keep the public web assets byte-identical and the game engine untouched.
+        let information = #"""
+        (() => {
+          const box = document.getElementById('box');
+          if (!box || document.getElementById('rto-info')) return;
+          const dialog = document.createElement('dialog');
+          dialog.id = 'rto-info';
+          dialog.setAttribute('aria-labelledby','rto-info-title');
+          dialog.style.maxHeight = '80dvh';
+          dialog.style.overscrollBehavior = 'contain';
+          dialog.innerHTML = '<h2 id="rto-info-title"></h2><div id="rto-info-body"></div><button class="alt" type="button" id="rto-info-close">CLOSE INFORMATION</button>';
+          document.body.append(dialog);
+          const title = dialog.querySelector('h2'), body = dialog.querySelector('#rto-info-body');
+          const sections = {
+            'PRIVACY': [
+              'No account is required. Internet is required to start or resume play; the game checks a first-party HTTPS endpoint.',
+              'Settings, unlocks, liveries and personal records are saved on this device. A pending leaderboard submission can remain on the device for retry.',
+              'Posting a standard campaign finish is optional. If you post, your racer initials, random run ID and four stage scores and times are sent to the score service. The public leaderboard shows initials, total points and elapsed time. Do not enter real names or identifying information.',
+              'The score service retains submitted score information for ranking and duplicate prevention. Hosting services process connection information. Deleting the app or clearing local data does not delete a published score.',
+              'The browser version has no ads. The iPhone app includes optional Google advertising and consent tools when enabled. These can process connection information and consent choices at launch, device identifiers, approximate location, ad interactions and diagnostics. Ad viewing and tracking permission are never required to play. See the full privacy policy for details and choices.'
+            ],
+            'SUPPORT': [
+              'Connect to Wi-Fi or cellular internet to play. If the game pauses for a connection problem, reconnect and choose Retry Connection.',
+              'If a leaderboard submission fails, retry the saved finish from the leaderboard, or explicitly discard it on this device. Discarding a retry does not delete an already published score.',
+              'For score concerns, record the racer initials, points and elapsed time. For technical issues, record the device model, iOS version, game version and what happened. Never send passwords or payment information.',
+              'Contact mm17studios@outlook.com for technical help, privacy requests or score reports. We may need to verify ownership before removing a score.'
+            ]
+          };
+          let opener;
+          function show(name, button) {
+            if (dialog.open || document.querySelector('dialog[open]')) return;
+            opener = button;
+            title.textContent = name === 'PRIVACY' ? 'Privacy' : 'Support';
+            body.replaceChildren(...sections[name].map(value => {
+              const p = document.createElement('p'); p.textContent = value; return p;
+            }));
+            const link=document.createElement('button');link.type='button';link.className='alt';
+            link.textContent=name==='PRIVACY'?'OPEN FULL PRIVACY POLICY':'OPEN SUPPORT & REPORTS';
+            link.onclick=()=>window.webkit.messageHandlers.openInfo.postMessage(name);
+            body.append(link);
+            if(name==='PRIVACY' && window.rushNativeRewarded){
+              const button=document.createElement('button');button.type='button';button.textContent='AD PRIVACY OPTIONS';
+              button.hidden=true;
+              button.onclick=async()=>{button.disabled=true;try{await window.rushNativeRewarded.privacy()}finally{button.disabled=false}};
+              body.append(button);
+              window.rushNativeRewarded.privacyRequired().then(required=>{if(button.isConnected)button.hidden=required!==true}).catch(()=>{});
+            }
+            dialog.showModal();
+            dialog.querySelector('#rto-info-close').focus();
+          }
+          dialog.querySelector('#rto-info-close').addEventListener('click', () => dialog.close());
+          dialog.addEventListener('close', () => { if (opener?.isConnected) opener.focus(); });
+          document.addEventListener('keydown', event => {
+            if (dialog.open && [' ','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','a','d'].includes(event.key)) event.stopImmediatePropagation();
+          }, true);
+          function attach() {
+            // Both original home and the home restored from Garage; never gameplay or stage menus.
+            if (!box.querySelector('#play, #go') || box.querySelector('#rto-info-links')) return;
+            const row = document.createElement('div');
+            row.id = 'rto-info-links';
+            row.style.cssText = 'display:flex;gap:8px;margin-top:6px';
+            for (const name of Object.keys(sections)) {
+              const button = document.createElement('button');
+              button.type = 'button'; button.className = 'alt';
+              button.textContent = name;
+              button.style.cssText = 'min-height:44px;padding:8px 4px;margin-top:0;font-size:13px';
+              button.addEventListener('click', () => show(name, button));
+              row.append(button);
+            }
+            box.append(row);
+          }
+          new MutationObserver(attach).observe(box,{childList:true});
+          attach();
+        })();
+        """#
+        config.userContentController.addUserScript(WKUserScript(source: information,
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+
+        if RewardedAds.physicalQA {
+            let badge = """
+            (() => { const b = document.createElement('div'); b.textContent = 'PRIVATE AD QA • NO PUBLIC SCORES';
+              b.style.cssText = 'position:fixed;bottom:2px;left:0;right:0;text-align:center;font:10px sans-serif;color:white;background:#222;z-index:99999;pointer-events:none';
+              document.body.append(b); })();
+            """
+            config.userContentController.addUserScript(WKUserScript(source: badge, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
+        if RewardedAds.testEnabled {
+            // Only the simulator demo bridge is present at document start.
+            config.userContentController.addUserScript(WKUserScript(source: Self.adBridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        if RewardedAds.testEnabled || RewardedAds.productionBuildConfigured {
+            config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rewardedFuel")
+            config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rewardedPrivacy")
+            config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rewardedPrivacyStatus")
+        }
+        config.userContentController.add(self, name: "openInfo")
         config.userContentController.add(self, name: "gameHaptic")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "pendingCampaign")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "gameSave")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "nativeReachability")
         if scoreMode != .offline {
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "nativeScore")
         }
@@ -257,6 +414,12 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             return
         }
         gameURL = url
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            if path.status != .satisfied {
+                DispatchQueue.main.async { self?.web.evaluateJavaScript("window.dispatchEvent(new Event('offline'))", completionHandler: nil) }
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "rto.network-path"))
         // Independent network block, in addition to the JS offline adapter.
         let rules = """
         [{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}}]
@@ -277,6 +440,56 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
+        if ["rewardedFuel", "rewardedPrivacy", "rewardedPrivacyStatus"].contains(message.name) {
+            let demoAllowed = RewardedAds.testEnabled && retentionQA && scoreMode == .offline
+            let productionAllowed = rewardedAds.productionActive && !retentionQA && scoreMode == .live
+            guard demoAllowed || productionAllowed,
+                  message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL else {
+                replyHandler(false, nil); return
+            }
+            if message.name == "rewardedPrivacyStatus" {
+                replyHandler(rewardedAds.privacyOptionsRequired, nil)
+            } else if message.name == "rewardedPrivacy" {
+                rewardedAds.privacy(from: self) { ok in replyHandler(ok, nil) }
+            } else {
+                rewardedAds.show(from: self) { earned in replyHandler(earned, nil) }
+            }
+            return
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        if message.name == "qaStartup" {
+            guard retentionQA, ProcessInfo.processInfo.arguments.contains("-native-campaign-qa"),
+                  message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL,
+                  let event = message.body as? String,
+                  ["pointerdown", "pointerup", "click", "script-error", "promise-error", "ready-bound", "ready-unbound", "gate-hidden", "gate-visible"].contains(event) else {
+                replyHandler(nil, "Invalid QA event"); return
+            }
+            Self.qaLog.notice("Campaign startup trace: \(event, privacy: .public)")
+            replyHandler(true, nil)
+            return
+        }
+        #endif
+        if message.name == "nativeReachability" {
+            guard message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL else {
+                replyHandler(false, nil); return
+            }
+            #if DEBUG && targetEnvironment(simulator)
+            // Default debug launch exercises the offline interlock; retention QA uses real HTTPS.
+            if scoreMode == .offline && !retentionQA { replyHandler(false, nil); return }
+            #endif
+            var request = URLRequest(url: reachabilityURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2.5)
+            request.httpMethod = "GET"
+            reachabilitySession.dataTask(with: request) { data, response, error in
+                let ok = error == nil && (response as? HTTPURLResponse)?.statusCode == 200 && response?.url == self.reachabilityURL && data.map { $0.count <= 128 && String(data: $0, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "rush-to-orbit-online-v1" } == true
+                #if DEBUG && targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("-native-campaign-qa") {
+                    Self.qaLog.notice("Campaign reachability trace: ok=\(ok, privacy: .public) status=\((response as? HTTPURLResponse)?.statusCode ?? 0, privacy: .public)")
+                }
+                #endif
+                DispatchQueue.main.async { replyHandler(ok, nil) }
+            }.resume()
+            return
+        }
         if message.name == "gameSave" {
             guard message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL,
                   let payload = message.body as? [String: Any],
@@ -396,6 +609,15 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         ])
     }
 
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard RewardedAds.productionBuildConfigured, !retentionQA, scoreMode == .live,
+              webView.url == gameURL else { return }
+        Task { @MainActor in
+            guard await self.rewardedAds.prepareProduction(), webView.url == self.gameURL else { return }
+            webView.evaluateJavaScript(Self.adBridge, completionHandler: nil)
+        }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let url = navigationAction.request.url
@@ -403,9 +625,21 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == "gameHaptic", message.frameInfo.isMainFrame,
-              message.frameInfo.request.url == gameURL,
+        guard message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL,
               let event = message.body as? String else { return }
+        if message.name == "openInfo" {
+            let path: String
+            switch event {
+            case "PRIVACY": path = "privacy.html"
+            case "SUPPORT": path = "support.html"
+            default: return
+            }
+            if let url = URL(string: "https://dont-hit-game.onrender.com/" + path) {
+                UIApplication.shared.open(url)
+            }
+            return
+        }
+        guard message.name == "gameHaptic" else { return }
         if event == "crash" {
             UINotificationFeedbackGenerator().notificationOccurred(.error)
         } else if event == "tap" {
