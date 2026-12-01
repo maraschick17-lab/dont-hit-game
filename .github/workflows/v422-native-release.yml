@@ -30,9 +30,9 @@ jobs:
           echo 'Production v4.23 matches all seven deployed assets; GET only.'
           curl --fail --silent --show-error --max-time 65 https://dont-hit-scores.onrender.com/scores -o /tmp/live-score-read.json
           python3 -c 'import json; a=json.load(open("/tmp/live-score-read.json")); assert isinstance(a,list) and len(a)<=25 and all(set(r)=={"initials","points","milliseconds"} for r in a); print("Production score GET schema verified, no entries logged")'
-  # Stable free Intel pool passed the exact unsigned archive; ARM xcode-27 jobs
-  # repeatedly cancelled before setup. Apple accepts Xcode/iOS SDK 26 or later.
-  # Keep all native assertions; iOS 27 runtime coverage remains separately pending.
+  # Keep the already-verified Intel archive/toolchain path. UI jobs below use
+  # the standard Apple-silicon macOS 26 pool, not the separate xcode-27 image
+  # that previously cancelled before setup. Neither runner is a paid large tier.
   ios-toolchain:
     runs-on: macos-26-intel
     timeout-minutes: 15
@@ -53,7 +53,7 @@ jobs:
           echo 'SDK probe only: no signing, no submission, no secrets.'
 
   ios-simulator:
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -225,7 +225,7 @@ jobs:
   ios-large-store-captures:
     # Independent campaign media gate. Never starts the rewarded-ad test.
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.ref == 'engineering/v423-native-rewarded-ads'
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

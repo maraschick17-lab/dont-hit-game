@@ -22,7 +22,33 @@ def run(*args, timeout=120, allow_failure=False):
 
 
 def simctl_json(*args):
-    return json.loads(run("xcrun", "simctl", "list", *args, "-j"))
+    command = ("xcrun", "simctl", "list", *args, "-j")
+    try:
+        return json.loads(run(*command, timeout=120))
+    except subprocess.TimeoutExpired as exc:
+        if args != ("runtimes",):
+            raise
+        # A new hosted VM can still be mounting/inspecting its installed
+        # runtimes when the first read-only inventory call expires. Allow one
+        # bounded follow-up while the service finishes; do not restart it,
+        # install runtimes, accept a partial list, or retry application tests.
+        print(f"Simulator inventory {args} timed out at {exc.timeout}s; "
+              "one read-only initialization follow-up (180s maximum)", file=sys.stderr)
+        for stream in (exc.stdout, exc.stderr):
+            if stream:
+                if isinstance(stream, bytes):
+                    stream = stream.decode(errors="replace")
+                print(stream[-2000:], file=sys.stderr)
+        try:
+            return json.loads(run(*command, timeout=180))
+        except subprocess.TimeoutExpired as followup:
+            for stream in (followup.stdout, followup.stderr):
+                if stream:
+                    if isinstance(stream, bytes):
+                        stream = stream.decode(errors="replace")
+                    print(stream[-2000:], file=sys.stderr)
+            raise RuntimeError(f"Simulator inventory {args} unavailable before XCTest "
+                               "after two bounded reads") from followup
 
 
 def eligible_ids(output):
@@ -123,6 +149,8 @@ def select(name):
 
 
 def self_test_fallback():
+    from contextlib import redirect_stderr
+    from io import StringIO
     from unittest.mock import patch
 
     name = "iPhone 17 Pro"
@@ -183,7 +211,8 @@ def self_test_fallback():
         with patch.object(sys.modules[__name__], "run", side_effect=fake_run), \
              patch.object(sys.modules[__name__], "simctl_json", side_effect=fake_simctl), \
              patch.object(sys.modules[__name__], "destinations",
-                          side_effect=[{stale, older}, {fresh}]):
+                          side_effect=[{stale, older}, {fresh}]), \
+             redirect_stderr(StringIO()):
             assert select(name) == fresh
         assert attempts == [stale, fresh], attempts
         assert shutdowns == [stale], shutdowns
@@ -192,9 +221,43 @@ def self_test_fallback():
     # A booted but no-longer-eligible UUID must never reach XCTest.
     with patch.object(sys.modules[__name__], "run", return_value=""), \
          patch.object(sys.modules[__name__], "destinations", return_value=set()), \
-         patch.object(time, "sleep"):
+         patch.object(time, "sleep"), redirect_stderr(StringIO()):
         assert boot(fresh) is False
-    print("Simulator timeout/nonzero/cleanup/fresh fallback self-test passed")
+    print("Mocked simulator timeout/nonzero/cleanup/fresh fallback self-test passed")
+
+
+def self_test_inventory():
+    from contextlib import redirect_stderr
+    from io import StringIO
+    from unittest.mock import patch
+
+    command = ("xcrun", "simctl", "list", "runtimes", "-j")
+    timeout = subprocess.TimeoutExpired(command, 120, output=b"initializing inventory")
+    with patch.object(sys.modules[__name__], "run", side_effect=[timeout, '{"runtimes":[]}']) as mocked, \
+         redirect_stderr(StringIO()) as diagnostics:
+        assert simctl_json("runtimes") == {"runtimes": []}
+    assert mocked.call_count == 2
+    assert [c.kwargs["timeout"] for c in mocked.call_args_list] == [120, 180]
+    assert all(c.args == command for c in mocked.call_args_list)
+    assert "initializing inventory" in diagnostics.getvalue()
+    with patch.object(sys.modules[__name__], "run", side_effect=timeout) as mocked, \
+         redirect_stderr(StringIO()):
+        try:
+            simctl_json("runtimes")
+        except RuntimeError as exc:
+            assert "before XCTest" in str(exc)
+        else:
+            raise AssertionError("An unavailable inventory must stop before testing")
+    assert mocked.call_count == 2, "No unbounded simulator inventory retries"
+    with patch.object(sys.modules[__name__], "run", side_effect=timeout) as mocked:
+        try:
+            simctl_json("devices", "available")
+        except subprocess.TimeoutExpired:
+            pass
+        else:
+            raise AssertionError("Only the initial runtime read gets a follow-up")
+    assert mocked.call_count == 1
+    print("Mocked cold-inventory timeout/recovery/fail-closed self-test passed")
 
 
 if __name__ == "__main__":
@@ -207,6 +270,7 @@ if __name__ == "__main__":
         assert eligible_ids(sample) == {real}
         assert not eligible_ids("Available destinations:\n{ platform:iOS Simulator, id:placeholder }")
         print("Destination parser self-test passed")
+        self_test_inventory()
         self_test_fallback()
     elif len(sys.argv) == 2:
         print(select(sys.argv[1]))
