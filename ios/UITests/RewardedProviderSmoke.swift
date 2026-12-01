@@ -5,6 +5,19 @@ import XCTest
 final class RewardedProviderSmoke: XCTestCase {
     private let closePredicate = NSPredicate(format: "label MATCHES[c] %@", "^(close|close ad|close advertisement|dismiss ad|dismiss advertisement|close video ad)$")
 
+    private func availableClose(in surface: XCUIElement) -> XCUIElement? {
+        // The recorded native/remote AX query contained a disabled native
+        // "Close Advertisement" followed by the visible WebView "Close".
+        // Resolving index 1 remotely dropped the native element, leaving a
+        // one-element list and no match. Resolve each exact label independently
+        // instead of indexing across native and WebKit accessibility processes.
+        for label in ["Close", "Close Ad", "Close Advertisement", "Dismiss Ad", "Dismiss Advertisement", "Close Video Ad"] {
+            let control = surface.buttons.matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
+            if control.exists && control.isEnabled && control.isHittable { return control }
+        }
+        return nil
+    }
+
     private func providerSurface(in app: XCUIApplication) -> XCUIElement? {
         var candidates: [XCUIElement] = []
         for window in app.windows.allElementsBoundByIndex {
@@ -144,8 +157,7 @@ final class RewardedProviderSmoke: XCTestCase {
                 && Date().timeIntervalSince(lastClose) >= 5 && closeAttempts < 3 {
                 // Multiple end-card close controls can appear in sequence.
                 // Select only an enabled, hittable explicitly named close button.
-                let controls = surface.buttons.matching(closePredicate)
-                if let available = controls.allElementsBoundByIndex.first(where: { $0.exists && $0.isEnabled && $0.isHittable }) {
+                if let available = availableClose(in: surface) {
                     capture("QA demo creative before dismissal")
                     available.tap()
                     closeAttempts += 1
