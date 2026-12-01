@@ -3,6 +3,45 @@ import XCTest
 // Actual Google demo unit, not a mocked response. Only the simulator Debug
 // asset supplies a near-empty tank fixture. It never supplies a reward.
 final class RewardedProviderSmoke: XCTestCase {
+    private let closePredicate = NSPredicate(format: "label MATCHES[c] %@", "^(close|close ad|close advertisement|dismiss ad|dismiss advertisement|close video ad)$")
+
+    private func availableClose(in surface: XCUIElement) -> XCUIElement? {
+        // The recorded native/remote AX query contained a disabled native
+        // "Close Advertisement" followed by the visible WebView "Close".
+        // Resolving index 1 remotely dropped the native element, leaving a
+        // one-element list and no match. Resolve each exact label independently
+        // instead of indexing across native and WebKit accessibility processes.
+        for label in ["Close", "Close Ad", "Close Advertisement", "Dismiss Ad", "Dismiss Advertisement", "Close Video Ad"] {
+            let control = surface.buttons.matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
+            if control.exists && control.isEnabled && control.isHittable { return control }
+        }
+        return nil
+    }
+
+    private func providerSurface(in app: XCUIApplication) -> XCUIElement? {
+        var candidates: [XCUIElement] = []
+        for window in app.windows.allElementsBoundByIndex {
+            let bounds = window.frame
+            guard bounds.width > 0, bounds.height > 0 else { continue }
+            for surface in window.children(matching: .other).allElementsBoundByIndex {
+                // The recorded failure exposed UMP's preloaded form inside a
+                // {-1,-1,1,1} direct window child while the real ad was visible.
+                // Descendant exists/isHittable alone did not detect that. Require
+                // a displayed provider container before querying its controls.
+                let visible = surface.frame.intersection(bounds)
+                guard !visible.isNull, visible.width >= bounds.width * 0.5,
+                      visible.height >= bounds.height * 0.5 else { continue }
+                if surface.staticTexts["My data preferences"].exists ||
+                    surface.buttons.matching(closePredicate).firstMatch.exists {
+                    candidates.append(surface)
+                }
+            }
+        }
+        // AX enumeration is not a z-order guarantee. An unfamiliar/ambiguous
+        // hierarchy must retain diagnostics and fail, never tap through a form.
+        return candidates.count == 1 ? candidates[0] : nil
+    }
+
     func testGoogleDemoCompletionAndRepeatAssistedResume() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -17,10 +56,29 @@ final class RewardedProviderSmoke: XCTestCase {
         }
         let entry = app.buttons["ENDLESS ORBIT ∞"]
         XCTAssertTrue(entry.waitForExistence(timeout: 25))
+        XCTAssertTrue(app.buttons["PRIVACY"].waitForExistence(timeout: 25), "Bundled page must finish initializing")
+        if !entry.isHittable { app.swipeUp() }
         XCTAssertTrue(entry.isHittable)
         entry.tap()
         let offer = app.buttons["WATCH AD · 40% FUEL"]
-        XCTAssertTrue(offer.waitForExistence(timeout: 25), "Real orbit depletion must expose optional demo offer")
+        let retry = app.buttons["RETRY CONNECTION"]
+        let hud = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "ORBIT ·")).firstMatch
+        let deadline = Date().addingTimeInterval(25)
+        var retried = false
+        var enteredOrbit = false
+        while Date() < deadline && !offer.exists {
+            if hud.exists { enteredOrbit = true }
+            if !retried && retry.exists && retry.isEnabled && retry.isHittable {
+                retried = true
+                retry.tap()
+            }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        if !offer.exists {
+            capture("QA fuel offer missing")
+            print("Actual native orbit entry observed: \(enteredOrbit); UI: \(app.debugDescription)")
+        }
+        XCTAssertTrue(offer.exists, "Real orbit depletion must expose optional demo offer")
         let replay = app.buttons["FLY AGAIN ∞"]
         XCTAssertTrue(replay.exists && replay.isEnabled, "Free replay remains available before opt-in")
         let record = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Personal best:")).firstMatch
@@ -38,7 +96,6 @@ final class RewardedProviderSmoke: XCTestCase {
         // Google's demo video may take 30 seconds; never click a creative,
         // advertiser CTA, or a Skip button. Only close an explicitly labeled
         // full-screen ad control after allowing the creative to complete.
-        let close = app.buttons.matching(NSPredicate(format: "label MATCHES[c] %@", "^(close|close ad|close advertisement|dismiss ad|dismiss advertisement|close video ad)$")).firstMatch
         let start = Date()
         let deadline = start.addingTimeInterval(150)
         var captured = false
@@ -46,34 +103,50 @@ final class RewardedProviderSmoke: XCTestCase {
         var lastClose = Date.distantPast
         var preferenceAttempts = 0
         var lastPreferenceAttempt = Date.distantPast
-        let preferences = app.staticTexts["My data preferences"]
-        // The provider's accessibility tree exposes the radio's selected state
-        // on its Other container, not on the nested static text.
-        let optOutRows = app.otherElements.matching(NSPredicate(format: "label BEGINSWITH %@", "Don't sell or share my data"))
-        let savePreferences = app.buttons["Save and close"]
         while Date() < deadline && !resume.exists && !noReward.exists {
-            if !captured && (!loading.exists || close.exists) {
+            if !captured && !loading.exists {
                 capture("QA Google demo presentation")
                 captured = true
             }
-            // The SDK may open its own data-preferences dialog during dismissal.
-            // Explicitly choose the privacy-preserving option on this QA device.
-            // Do not dismiss blindly, grant consent, or tap advertiser links.
-            if preferences.exists && preferences.isHittable {
-                if preferenceAttempts < 4 && Date().timeIntervalSince(lastPreferenceAttempt) >= 5,
+            guard let surface = providerSurface(in: app) else {
+                Thread.sleep(forTimeInterval: 1)
+                continue
+            }
+            let dialog = surface.otherElements["My data preferences, web dialog"]
+            let privacyScope = dialog.exists ? dialog : surface
+            let preferences = privacyScope.staticTexts["My data preferences"]
+            // A genuinely displayed privacy form takes precedence over closing
+            // the ad. Hidden UMP preloads must not starve the visible Close button.
+            if preferences.exists {
+                let optOutRows = privacyScope.otherElements.matching(NSPredicate(format: "label BEGINSWITH %@", "Don't sell or share my data"))
+                let savePreferences = privacyScope.buttons["Save and close"]
+                if preferences.isHittable && preferenceAttempts < 4 && Date().timeIntervalSince(lastPreferenceAttempt) >= 5,
                    let row = optOutRows.allElementsBoundByIndex.first(where: {
                        $0.exists && $0.isHittable && ["0", "1"].contains(String(describing: $0.value ?? ""))
                    }), savePreferences.exists && savePreferences.isHittable {
                     preferenceAttempts += 1
                     lastPreferenceAttempt = Date()
-                    // Tap only the identified privacy radio, not the ad behind it.
-                    // Its leading control lies inside the exposed row bounds.
+                    // The captured AX tree places the value-bearing radio and
+                    // its label in sibling containers. Scope the label to the
+                    // displayed dialog, then independently verify radio value.
+                    let optionLabel = privacyScope.staticTexts["Don't sell or share my data"]
                     if String(describing: row.value ?? "") != "1" {
-                        row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.12)).tap()
+                        guard optionLabel.exists && optionLabel.isHittable else {
+                            print("QA opt-out label not hittable; no tap attempted")
+                            continue
+                        }
+                        optionLabel.tap()
+                        let selectionDeadline = Date().addingTimeInterval(4)
+                        while Date() < selectionDeadline && row.exists &&
+                            String(describing: row.value ?? "") != "1" {
+                            Thread.sleep(forTimeInterval: 0.25)
+                        }
                     }
-                    // Saving a tap attempt is not proof of an opt-out. Require
-                    // the provider's selected state before pressing Save.
-                    if row.exists && String(describing: row.value ?? "") == "1" {
+                    // A tap is not proof of consent choice. Require the
+                    // provider's selected state before saving.
+                    let selected = row.exists && String(describing: row.value ?? "") == "1"
+                    print("QA provider opt-out selected: \(selected)")
+                    if selected && savePreferences.exists && savePreferences.isHittable {
                         capture("QA Google data preferences selected opt-out")
                         savePreferences.tap()
                     }
@@ -84,8 +157,7 @@ final class RewardedProviderSmoke: XCTestCase {
                 && Date().timeIntervalSince(lastClose) >= 5 && closeAttempts < 3 {
                 // Multiple end-card close controls can appear in sequence.
                 // Select only an enabled, hittable explicitly named close button.
-                let controls = app.buttons.matching(NSPredicate(format: "label MATCHES[c] %@", "^(close|close ad|close advertisement|dismiss ad|dismiss advertisement|close video ad)$"))
-                if let available = controls.allElementsBoundByIndex.first(where: { $0.exists && $0.isEnabled && $0.isHittable }) {
+                if let available = availableClose(in: surface) {
                     capture("QA demo creative before dismissal")
                     available.tap()
                     closeAttempts += 1

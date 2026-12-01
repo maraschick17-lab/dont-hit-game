@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/fuel-feedback.cjs tests/leaderboard-recovery.cjs test.cjs tests/moving-traffic.cjs tests/lane-mileage.cjs tests/endless-fuel-route.cjs tests/weekly-progress.cjs
+      - run: node --test tests/fuel-feedback.cjs tests/leaderboard-recovery.cjs test.cjs tests/moving-traffic.cjs tests/lane-mileage.cjs tests/endless-fuel-route.cjs tests/weekly-progress.cjs tests/campaign-steering.cjs
       - run: npm install --no-save --no-package-lock playwright@1.51.1
       - run: npx playwright install --with-deps chromium
       - run: node tests/connectivity-mobile.cjs
@@ -25,3 +25,4 @@ jobs:
       - run: node tests/endless-orbit-smoke.cjs
       - run: node tests/sequential-mobile-smoke.cjs
       - run: node tests/daily-campaign-mobile.cjs
+      - run: node tests/pause-perfect-mobile.cjs

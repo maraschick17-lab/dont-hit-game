@@ -30,8 +30,11 @@ jobs:
           echo 'Production v4.23 matches all seven deployed assets; GET only.'
           curl --fail --silent --show-error --max-time 65 https://dont-hit-scores.onrender.com/scores -o /tmp/live-score-read.json
           python3 -c 'import json; a=json.load(open("/tmp/live-score-read.json")); assert isinstance(a,list) and len(a)<=25 and all(set(r)=={"initials","points","milliseconds"} for r in a); print("Production score GET schema verified, no entries logged")'
+  # Keep the already-verified Intel archive/toolchain path. UI jobs below use
+  # the standard Apple-silicon macOS 26 pool, not the separate xcode-27 image
+  # that previously cancelled before setup. Neither runner is a paid large tier.
   ios-toolchain:
-    runs-on: xcode-27
+    runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - name: Verify free standard runner and distribution SDK readiness
@@ -43,12 +46,14 @@ jobs:
           xcrun --sdk iphonesimulator --show-sdk-version
           xcrun simctl list devices available
           sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
-          test "${sdk%%.*}" -ge 27
+          test "${sdk%%.*}" -ge 26
+          simsdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          test "${simsdk%%.*}" -ge 26
           xcodebuild -showsdks
           echo 'SDK probe only: no signing, no submission, no secrets.'
 
   ios-simulator:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -57,7 +62,7 @@ jobs:
           persist-credentials: false
       - name: Verify pending score recovery including native storage adapter
         shell: bash
-        run: node --test tests/leaderboard-recovery.cjs test.cjs tests/fuel-feedback.cjs tests/rewarded-fuel.cjs tests/native-save-layout.cjs
+        run: node --test tests/leaderboard-recovery.cjs test.cjs tests/fuel-feedback.cjs tests/rewarded-fuel.cjs tests/native-save-layout.cjs tests/campaign-steering.cjs
       - name: Exercise pure fail-closed production ad policy
         shell: bash
         run: |
@@ -149,9 +154,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS-" in k for x in v if x["name"]=="iPhone 18 Pro" and x["isAvailable"]))')"
-          xcrun simctl boot "$device" || true
-          xcrun simctl bootstatus "$device" -b
           # Keep the server owned by the test step, with logs even on XCTest failure.
           node ios/qa/isolated-score-server.mjs > /tmp/rush-isolated-scores.log 2>&1 &
           server_pid=$!
@@ -167,9 +169,11 @@ jobs:
           echo "Isolated score service ready; preparing simulator test"
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" ios/App/Info.plist
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" ios/App/Info.plist
+          python3 ios/qa/select-simulator.py --self-test
+          device="$(python3 ios/qa/select-simulator.py 'iPhone 17 Pro')"
           test_exit=0
           echo "Starting XCTest; both UI and isolated backend assertions must pass"
-          xcodebuild -project ios/RushToOrbit.xcodeproj -scheme RushToOrbit -configuration Debug -destination "platform=iOS Simulator,id=$device" -derivedDataPath ios/DerivedData -resultBundlePath ios/NativeSmoke.xcresult CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO test || test_exit=$?
+          xcodebuild -project ios/RushToOrbit.xcodeproj -scheme RushToOrbit -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" -derivedDataPath ios/DerivedData -resultBundlePath ios/NativeSmoke.xcresult CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO test || test_exit=$?
           # Report bridge receipt and HTTP status/error without logging payloads.
           xcrun simctl spawn "$device" log show --last 25m --style compact --predicate 'subsystem == "com.maraschick.rushtoorbit.qa"' || true
           # Check isolated backend even after XCTest failure; both gates must pass.
@@ -180,11 +184,14 @@ jobs:
           curl --fail --silent http://127.0.0.1:18081/scores | python3 -c 'import json,sys; assert json.load(sys.stdin)==[{"initials":"QA","points":6000,"milliseconds":120000}]'
           test "$test_exit" = 0
       - name: Export authentic native store screenshot candidates
+        if: always()
         shell: bash
         run: |
           set -euo pipefail
-          xcrun xcresulttool export attachments --path ios/NativeSmoke.xcresult --output-path /tmp/rush-native-attachments
-          python3 ios/qa/export-store-captures.py /tmp/rush-native-attachments ios/StoreCaptureCandidates
+          test -d ios/NativeSmoke.xcresult
+          mkdir -p ios/NativeDiagnostics
+          xcrun xcresulttool export attachments --path ios/NativeSmoke.xcresult --output-path ios/NativeDiagnostics/attachments
+          python3 ios/qa/export-store-captures.py ios/NativeDiagnostics/attachments ios/StoreCaptureCandidates
       - name: Preserve unsigned simulator application
         if: always()
         uses: actions/upload-artifact@v4
@@ -212,5 +219,52 @@ jobs:
             ios/NativeDiagnostics/
             ios/StoreCaptureCandidates/
             /tmp/rush-isolated-scores.log
+          retention-days: 7
+          if-no-files-found: warn
+
+  ios-large-store-captures:
+    # Independent campaign media gate. Never starts the rewarded-ad test.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.ref == 'engineering/v423-native-rewarded-ads'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Prepare exact bundled assets and isolated screenshot build
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          mkdir -p ios/App/Web ios/App/Assets.xcassets/AppIcon.appiconset
+          cp index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt ios/App/Web/
+          cp ios/approved-app-icon.png ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          python3 - <<'PY'
+          import json, pathlib
+          root=pathlib.Path('ios/App/Assets.xcassets')
+          (root/'Contents.json').write_text(json.dumps({'info':{'author':'xcode','version':1}}))
+          (root/'AppIcon.appiconset/Contents.json').write_text(json.dumps({'images':[{'filename':'AppIcon.png','idiom':'universal','platform':'ios','size':'1024x1024'}],'info':{'author':'xcode','version':1}}))
+          PY
+          ! grep -Fq '__nativeCampaignQAEnabled' index.html
+          node ios/qa/native-campaign-driver.cjs ios/App/Web/index.html
+          (cd ios && xcodegen generate)
+      - name: Earn full campaign screenshots on supported large iPhone display
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ios/qa/select-simulator.py --self-test
+          device="$(python3 ios/qa/select-simulator.py 'iPhone 17 Pro Max')"
+          xcodebuild -project ios/RushToOrbit.xcodeproj -scheme RushToOrbit -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" -derivedDataPath ios/LargeCaptureDerivedData -resultBundlePath ios/LargeCapture.xcresult CODE_SIGNING_ALLOWED=NO -parallel-testing-enabled NO -only-testing:RushToOrbitUITests/NativeCampaignSmoke/testNativeFourStageCampaignEarnsUnlock test
+          xcrun xcresulttool export attachments --path ios/LargeCapture.xcresult --output-path /tmp/rto-large-attachments
+          python3 ios/qa/export-store-captures.py /tmp/rto-large-attachments ios/LargeStoreCaptureCandidates
+          python3 -c 'import json; d=json.load(open("ios/LargeStoreCaptureCandidates/capture-inventory.json")); assert len(d["captures"])==6 and all(c["accepted_large_portrait_size"] for c in d["captures"]), "Need all six unscaled Apple large-display PNGs"'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rush-to-orbit-large-native-store-captures
+          path: |
+            ios/LargeStoreCaptureCandidates/
+            ios/LargeCapture.xcresult/
           retention-days: 7
           if-no-files-found: warn

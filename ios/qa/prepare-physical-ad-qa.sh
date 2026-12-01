@@ -16,6 +16,7 @@ replace('CURRENT_PROJECT_VERSION: "500001"', 'CURRENT_PROJECT_VERSION: "500002"'
 replace('CFBundleDisplayName: RUSH TO ORBIT','CFBundleDisplayName: RTO AD QA')
 replace('ca-app-pub-8693607094016406~7461302905','ca-app-pub-3940256099942544~1458002511')
 replace('ca-app-pub-8693607094016406/1602792363','ca-app-pub-3940256099942544/1712485313')
+replace('        RTOProductionRewardedEnabled: true', '        RTOProductionRewardedEnabled: false')
 replace('        Release:\n          RTO_ADMOB_APP_ID:', '        Release:\n          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) RTO_PHYSICAL_AD_QA"\n          RTO_ADMOB_APP_ID:')
 assert 'RTOProductionRewardedEnabled: false' in s
 assert '8693607094016406' not in s

@@ -21,12 +21,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Verify reviewed build and approved artwork
         env:
           BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
           set -euo pipefail
-          test -f ios/release/owner-approved-release-gates.json
+          python3 ios/release/verify-release-gates.py "$BUILD_NUMBER"
           git ls-files --error-unmatch ios/approved-app-icon.png >/dev/null
           command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           bash -n ios/release/sign-upload-distribution.sh

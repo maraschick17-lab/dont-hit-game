@@ -41,12 +41,13 @@ for label, item in selected.items():
     data = file.read_bytes()
     assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR", "Expected original PNG"
     width, height, depth, color = struct.unpack(">IIBB", data[16:26])
-    # Apple accepts these portrait dimensions for the required Dynamic Island medium size.
+    # Preserve original dimensions; Apple accepts medium and large Dynamic Island sets.
     # Record alpha capability conservatively; review/flatten if needed before upload.
     destination = target / (label + ".png")
     shutil.copyfile(file, destination)
     report.append({"file": destination.name, "width": width, "height": height,
                    "accepted_medium_portrait_size": (width, height) in {(1179, 2556), (1206, 2622)},
+                   "accepted_large_portrait_size": (width, height) in {(1260, 2736), (1290, 2796), (1320, 2868)},
                    "png_bit_depth": depth, "png_color_type": color,
                    "alpha_or_palette_review_required": color != 2 or b"tRNS" in data,
                    "sha256": hashlib.sha256(data).hexdigest()})

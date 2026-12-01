@@ -92,7 +92,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     // Only existing local game keys; never includes score submission payloads.
     private static let gameKeys: Set<String> = [
         "dh_bank", "dh_best", "dh_owned", "dh_mute",
-        "rto_endless_records_v1", "rto_endless_unlocked_v1", "rto_campaign_records_v1",
+        "rto_endless_records_v1", "rto_endless_unlocked_v1", "rto_endless_perfect_v1", "rto_campaign_records_v1",
         "rto_daily_records_v1", "rto_orbit_livery_v1"
     ]
     private var retentionQA: Bool {
@@ -162,23 +162,23 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         if retentionQA {
             if ProcessInfo.processInfo.arguments.contains("-reset-retention-qa") {
                 try? writeGameValues([:])
+            } else if ProcessInfo.processInfo.arguments.contains("-seed-legacy-completion") {
+                // Legacy completion has no reliable perfect-run evidence.
+                try? writeGameValues(["rto_endless_unlocked_v1": "true", "dh_bank": "123", "dh_owned": "[true,true,false,false]", "dh_mute": "false"])
             } else if ProcessInfo.processInfo.arguments.contains("-seed-retention-unlock") {
-                // Local fixture only, no campaign submission or network access.
-                try? writeGameValues(["rto_endless_unlocked_v1": "true", "dh_mute": "false"])
+                // Local fixture represents an explicitly proven perfect run only.
+                try? writeGameValues(["rto_endless_unlocked_v1": "true", "rto_endless_perfect_v1": "true", "dh_mute": "false"])
             }
         }
         #endif
-        if RewardedAds.physicalQA && gameValues["rto_endless_unlocked_v1"] == nil {
-            // Only the private isolated QA store is seeded; no standard-stage shortcut.
-            try? writeGameValues(["rto_endless_unlocked_v1": "true", "dh_mute": "false"])
-        }
         let savedGame = (try? JSONEncoder().encode(gameValues))?.base64EncodedString() ?? ""
         let savedPending = pendingURL.flatMap { try? Data(contentsOf: $0) }?.base64EncodedString() ?? ""
         let bridge = """
         (() => {
           // Exact endpoint only; Swift independently enforces the destination and verb.
           const mode = '\(scoreMode.rawValue)';
-          const gameKeys = new Set(['dh_bank','dh_best','dh_owned','dh_mute','rto_endless_records_v1','rto_endless_unlocked_v1','rto_campaign_records_v1','rto_daily_records_v1','rto_orbit_livery_v1']);
+          Object.defineProperty(window, 'rushScoreMode', {value: mode});
+          const gameKeys = new Set(['dh_bank','dh_best','dh_owned','dh_mute','rto_endless_records_v1','rto_endless_unlocked_v1','rto_endless_perfect_v1','rto_campaign_records_v1','rto_daily_records_v1','rto_orbit_livery_v1']);
           let gameValues = {};
           try {
             const storedGame = '\(savedGame)';

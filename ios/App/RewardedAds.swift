@@ -4,6 +4,16 @@ import GoogleMobileAds
 import UserMessagingPlatform
 import StoreKit
 
+// Do not follow even same-origin redirects for the activation marker.
+private final class AdActivationRedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 // Production is fail-closed: owner-reviewed binary flag, verified production
 // AppTransaction, and an exact first-party HTTPS activation marker are all
 // required. Simulator QA uses Google's demo unit and cannot enter this path.
@@ -61,7 +71,7 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
             config.timeoutIntervalForResource = 5
             config.urlCache = nil
             config.httpShouldSetCookies = false
-            let session = URLSession(configuration: config)
+            let session = URLSession(configuration: config, delegate: AdActivationRedirectGuard(), delegateQueue: nil)
             defer { session.finishTasksAndInvalidate() }
             let url = ProductionAdPolicy.activationURL
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
@@ -163,6 +173,13 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
             }
             guard await self.consent(from: controller) else { self.finish(false); return }
             guard self.pending != nil else { return }
+            // Consent forms may remain open for minutes; authorization from
+            // before a form must never authorize a subsequent SDK request.
+            if !Self.testEnabled {
+                guard await self.productionAuthorized(), ConsentInformation.shared.canRequestAds else {
+                    self.finish(false); return
+                }
+            }
             if !self.started {
                 // General-rated, non-personalized ads. Production also applies
                 // explicit child-protective treatment before SDK initialization.
@@ -172,13 +189,26 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
                 if !Self.testEnabled {
                     config.ageRestrictedTreatment = .child
                     config.coarseLocationCollectionEnabled = false
+                    config.setPublisherFirstPartyIDEnabled(false)
                 }
                 _ = await MobileAds.shared.start()
                 self.started = true
+                // SDK initialization can suspend; refresh the gate before loading.
+                if !Self.testEnabled {
+                    guard await self.productionAuthorized() else { self.finish(false); return }
+                }
+            }
+            guard self.pending != nil, ConsentInformation.shared.canRequestAds else {
+                self.finish(false); return
             }
             do {
                 let unit = Self.testEnabled ? Self.demoUnit : ProductionAdPolicy.productionUnit
                 let ad = try await RewardedAd.load(with: unit, request: Request())
+                if !Self.testEnabled {
+                    guard await self.productionAuthorized(), ConsentInformation.shared.canRequestAds else {
+                        self.finish(false); return
+                    }
+                }
                 guard self.pending != nil, controller.viewIfLoaded?.window != nil,
                       controller.presentedViewController == nil else { self.finish(false); return }
                 if Self.testEnabled { self.qaLog.notice("Google demo rewarded ad loaded") }

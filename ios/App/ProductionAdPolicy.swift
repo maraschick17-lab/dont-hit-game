@@ -2,7 +2,8 @@ import Foundation
 
 // Pure decision logic; no network or SDK access. The server marker is public,
 // not a credential. A missing, redirected, stale/error, or malformed response
-// never authorizes an ad. The local compile gate remains off until owner review.
+// never authorizes an ad. The checked-in project gate is off; the generated
+// distribution project may enable capability, never runtime authorization.
 enum ProductionAdPolicy {
     static let bundleID = "com.maraschick.rushtoorbit"
     static let storeID: UInt64 = 6839836090

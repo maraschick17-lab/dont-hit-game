@@ -24,34 +24,11 @@ final class OfflineSmoke: XCTestCase {
         capture.lifetime = .keepAlways
         add(capture)
 
-        openScoreboard(app)
-        let unavailable = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Scores unavailable")).firstMatch
-        XCTAssertTrue(unavailable.waitForExistence(timeout: 10), "Offline board must fail honestly")
-        // A prior real campaign can leave a pending finish, making the modal
-        // taller than the viewport. Exercise real scrolling, not JS dismissal.
-        let back = app.buttons["BACK"]
-        XCTAssertTrue(back.waitForExistence(timeout: 5))
-        // WebKit may focus the visible initials input when the dialog opens.
-        // The native keyboard then covers Back even when XCTest reports it
-        // hittable. Dismiss the real keyboard via its accessory Done button.
-        func dismissInitialsKeyboard() {
-            let done = app.toolbars.buttons["Done"].firstMatch
-            if done.exists {
-                XCTAssertTrue(done.isHittable, "Initials keyboard Done must be reachable")
-                done.tap()
-                let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: done)
-                XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 8), .completed, "Initials keyboard must dismiss")
-            }
-        }
-        dismissInitialsKeyboard()
-        if !back.isHittable { app.swipeUp(); dismissInitialsKeyboard() }
-        if !back.isHittable { app.swipeUp(); dismissInitialsKeyboard() }
-        XCTAssertTrue(back.isHittable, "Leaderboard Back must be reachable with a pending finish")
-        back.tap()
-        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: back)
-        let didClose = XCTWaiter.wait(for: [closed], timeout: 10) == .completed
-        if !didClose { print("Leaderboard Back did not dismiss after touch: \(app.debugDescription)") }
-        XCTAssertTrue(didClose, "Leaderboard must dismiss before gameplay")
+        XCTAssertTrue(app.buttons["PRIVACY"].waitForExistence(timeout: 25), "Bundled UI must initialize")
+        XCTAssertFalse(app.buttons["GLOBAL LEADERBOARD"].exists, "Unsupported offline board must be hidden, not broken")
+        XCTAssertTrue(app.buttons["GARAGE"].exists, "Local gameplay and records remain available")
+        // The separate isolated HTTP and production read-only tests retain
+        // real modal, keyboard, retry and transport assertions.
         XCTAssertTrue(play.waitForExistence(timeout: 10))
         play.tap()
         let hud = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "ROAD")).firstMatch
@@ -188,6 +165,12 @@ final class RetentionSmoke: XCTestCase {
         open(["-reset-retention-qa"])
         XCTAssertFalse(endless.exists, "New local save must not skip the campaign")
         app.terminate()
+        open(["-seed-legacy-completion"])
+        XCTAssertFalse(endless.exists, "Legacy completion alone cannot qualify for Endless")
+        app.buttons["GARAGE"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Fuel Credits: 123")).firstMatch.waitForExistence(timeout: 5), "Legacy credits survive")
+        XCTAssertTrue(app.buttons["RED ROCKET — OWNED"].exists, "Legacy earned vehicle survives")
+        app.terminate()
         open(["-seed-retention-unlock"])
         XCTAssertTrue(endless.waitForExistence(timeout: 5), "Fixture represents a previously earned unlock")
         app.buttons["GARAGE"].tap()
@@ -232,8 +215,19 @@ final class NativeCampaignSmoke: XCTestCase {
             add(image)
         }
         var lastFailure = "campaign did not start"
+        func waitForGameplayControl(_ control: XCUIElement) -> Bool {
+            if control.waitForExistence(timeout: 8) && control.isHittable { return true }
+            // Probe retry only after readiness fails. Querying absent controls
+            // and taking screenshots can consume an entire running stage on CI.
+            let retry = app.buttons["RETRY CONNECTION"]
+            guard retry.waitForExistence(timeout: 5), retry.isEnabled, retry.isHittable else {
+                return false
+            }
+            retry.tap()
+            return control.waitForExistence(timeout: 8) && control.isHittable
+        }
         for attempt in 1...2 {
-            app.launchArguments = ["-retention-qa", "-reset-retention-qa", "-native-campaign-qa"]
+            app.launchArguments = ["-retention-qa", "-reset-retention-qa", "-native-campaign-qa", "-isolated-scores"]
             app.launch()
             XCTAssertTrue(play.waitForExistence(timeout: 25))
             XCTAssertFalse(endless.exists, "Fresh save must not skip campaign")
@@ -245,18 +239,30 @@ final class NativeCampaignSmoke: XCTestCase {
             play.tap()
             var completed = true
             for (stage, label) in ["ROAD", "SEA", "AIR", "SPACE"].enumerated() {
-                let hud = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
-                // Each stage uses the real first-party HTTPS gate. A transient
-                // probe failure must be observable; retry only through its actual
-                // enabled button, exactly as a connected player would.
-                var enteredStage = hud.waitForExistence(timeout: 8)
-                let retry = app.buttons["RETRY CONNECTION"]
-                if retry.exists && retry.isEnabled && retry.isHittable {
-                    print("Native campaign stage \(stage) exposed connectivity retry; UI tree: \(app.debugDescription)")
-                    retry.tap()
-                    enteredStage = hud.waitForExistence(timeout: 8) && !retry.exists
+                if stage == 0 {
+                    // Test the real pause touch immediately after entry. In the
+                    // recorded failure, HUD/retry/screenshot queries delayed it
+                    // until highway had already finished. No auto-pause fixture.
+                    let pause = app.buttons["PAUSE GAME"]
+                    XCTAssertTrue(waitForGameplayControl(pause), "Campaign must start before native pause")
+                    pause.tap()
+                    let resume = app.buttons["RESUME"]
+                    XCTAssertTrue(resume.waitForExistence(timeout: 5))
+                    let snapshot = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "QA pause state:")).firstMatch
+                    XCTAssertTrue(snapshot.waitForExistence(timeout: 5), "Read-only live simulation snapshot must be accessible inside pause modal")
+                    let frozen = snapshot.label
+                    Thread.sleep(forTimeInterval: 0.5)
+                    XCTAssertEqual(snapshot.label, frozen, "Native pause must freeze time, progress, fuel, score, movement and obstacles")
+                    capture("Native manual pause attempt \(attempt)")
+                    resume.tap()
+                    XCTAssertTrue(waitForGameplayControl(pause), "Native resume must restore gameplay after reachability")
                 }
-                guard enteredStage && !retry.exists else {
+                let hud = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+                // Pause is hidden during a connectivity pause. Require the
+                // actual hittable gameplay control and the correct stage HUD;
+                // keep retries on the failure path, not the live capture path.
+                let enteredStage = waitForGameplayControl(app.buttons["PAUSE GAME"]) && hud.waitForExistence(timeout: 8)
+                guard enteredStage else {
                     lastFailure = "missing stage \(stage) HUD or connectivity gate still visible"
                     capture("Native campaign missing HUD attempt \(attempt) stage \(stage)")
                     print("Native campaign transition failure: \(app.debugDescription)")

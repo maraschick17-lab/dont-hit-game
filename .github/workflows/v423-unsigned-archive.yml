@@ -9,7 +9,9 @@ jobs:
   archive:
     # Separate packaging audit; never signs, exports to Apple or runs provider ads.
     if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'engineering/v423-native-rewarded-ads'
-    runs-on: xcode-27
+    # Standard Intel runner avoids the intermittent ARM host provisioning failures.
+    # Packaging only; iOS 27 native UI and screenshot gates remain unchanged.
+    runs-on: macos-26-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +26,7 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          python3 ios/release/test-release-gates.py
           test ! -e ios/release/owner-approved-release-gates.json
           test ! -e .github/workflows/distribution-upload.yml
           bash -n ios/release/prepare-distribution.sh ios/release/sign-upload-distribution.sh
@@ -61,7 +64,7 @@ jobs:
           assert info['CFBundleDisplayName']=='RUSH TO ORBIT'
           assert info['GADApplicationIdentifier']=='ca-app-pub-8693607094016406~7461302905'
           assert info['RTOProductionRewardedUnit']=='ca-app-pub-8693607094016406/1602792363'
-          assert info['RTOProductionRewardedEnabled'] is False
+          assert info['RTOProductionRewardedEnabled'] is True
           assert info['GADDelayAppMeasurementInit'] is True
           assert not list(app.rglob('*.xctest'))
           meta=plistlib.loads((archive/'Info.plist').read_bytes())
@@ -72,7 +75,7 @@ jobs:
               manifests.append({'path':str(p.relative_to(app)), 'manifest':plistlib.loads(p.read_bytes())})
           assert manifests, 'No SDK privacy manifests in archive'
           report={'unsigned':True,'build_marker_only':500002,'bundle':info['CFBundleIdentifier'],
-                  'version':info['CFBundleShortVersionString'],'ads_enabled':False,
+                  'version':info['CFBundleShortVersionString'],'distribution_ad_capable':True,'activation_marker_enabled':False,
                   'non_exempt_encryption_declaration':info.get('ITSAppUsesNonExemptEncryption','unresolved'),
                   'privacy_manifests':manifests}
           (out/'archive-audit.json').write_text(json.dumps(report,indent=2,default=str)+'\n')
