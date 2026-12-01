@@ -57,7 +57,7 @@ ctx.fillStyle='#ccdce3';ctx.fillRect(-15,25,30,3);ctx.fillStyle='#12222d';round(
 ctx.restore();return;
 }let w=Math.min(42,laneW*.49),h=66;ctx.save();ctx.translate(x,y);ctx.fillStyle='#070a12';ctx.fillRect(-w/2-5,-h/2+8,6,15);ctx.fillRect(w/2-1,-h/2+8,6,15);ctx.fillRect(-w/2-5,h/2-22,6,15);ctx.fillRect(w/2-1,h/2-22,6,15);ctx.fillStyle='#0006';round(-w/2+5,-h/2+7,w+5,h+4,10);if(!enemy){let glow=ctx.createLinearGradient(0,-h/2-60,0,-h/2);glow.addColorStop(0,'#fff4aa00');glow.addColorStop(1,'#fff4aa35');ctx.fillStyle=glow;ctx.beginPath();ctx.moveTo(-w*.48,-h/2);ctx.lineTo(-w*.85,-h/2-60);ctx.lineTo(w*.85,-h/2-60);ctx.lineTo(w*.48,-h/2);ctx.fill()}let paint=ctx.createLinearGradient(-w/2,0,w/2,0);paint.addColorStop(0,'#18212b');paint.addColorStop(.24,color);paint.addColorStop(.65,color);paint.addColorStop(1,'#29313b');ctx.fillStyle=paint;round(-w/2,-h/2,w,h,9);ctx.fillStyle='#ffffff20';round(-w*.36,-h*.43,w*.72,h*.16,4);if(!enemy){ctx.fillStyle='#ffffffbb';ctx.fillRect(-2,-h*.44,4,h*.85)}ctx.fillStyle='#ffffff40';ctx.fillRect(-w*.27,-h*.42,w*.09,h*.17);ctx.fillStyle='#ff3344';ctx.fillRect(-w*.39,h*.39,w*.23,5);ctx.fillRect(w*.16,h*.39,w*.23,5);let glass=ctx.createLinearGradient(0,-h*.25,w*.3,h*.25);glass.addColorStop(0,'#8ab6c9');glass.addColorStop(.35,'#253f56');glass.addColorStop(1,'#0b1724');ctx.fillStyle=glass;round(-w*.36,-h*.25,w*.72,h*.23,4);round(-w*.36,h*.14,w*.72,h*.15,3);ctx.fillStyle='#ffffff55';ctx.fillRect(-w*.27,-h*.22,w*.45,2);ctx.fillStyle='#111820';round(-w*.34,-h*.46,w*.68,5,2);if(!enemy){ctx.fillStyle='#151b22';round(-w*.49,h*.32,w*.98,5,2);ctx.fillStyle='#c4cbd1';ctx.fillRect(-w*.4,h*.46,5,4);ctx.fillRect(w*.4-5,h*.46,5,4)}ctx.fillStyle=enemy?'#dceaff':'#fff4a4';ctx.fillRect(-w*.4,-h*.45,w*.24,5);ctx.fillRect(w*.16,-h*.45,w*.24,5);ctx.restore()}function round(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill()}
 // First-party reachability, independent of advertising and tracking.
-const NETWORK_MARKER='rush-to-orbit-online-v1',NETWORK_TIMEOUT=3000,NETWORK_POLL=8000;
+const NETWORK_MARKER='rush-to-orbit-online-v1',NETWORK_TIMEOUT=3000,NATIVE_BRIDGE_TIMEOUT=6500,NETWORK_POLL=8000;
 let networkPaused=false,networkTask=null,networkChecking=false,networkProbePending=null,networkEpoch=0,networkNonce=0;
 let manualPaused=false,frameRequest=0,confirmingExit=false;
 const pauseButton=document.createElement('button');
@@ -106,8 +106,11 @@ function probeNetwork(){
  if(networkProbePending)return networkProbePending;
  const epoch=networkEpoch,controller=new AbortController(),url=new URL('reachability.txt',location.href);
  url.searchParams.set('check',Date.now()+'-'+(++networkNonce));
+ // The native HTTPS check has its own 2.7s resource deadline. Allow a bounded
+ // extra IPC return budget for a busy WKWebView; web stays at 3s.
+ const timeoutMs=window.rushNativeReachabilityBridge===true?NATIVE_BRIDGE_TIMEOUT:NETWORK_TIMEOUT;
  let timer;
- const timeout=new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(false)},NETWORK_TIMEOUT)});
+ const timeout=new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(false)},timeoutMs)});
  const request=(async()=>{try{const response=await fetch(url.href,{method:'GET',cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal});return response.ok&&(await response.text()).trim()===NETWORK_MARKER}catch{return false}})();
  networkProbePending=Promise.race([timeout,request]).then(ok=>ok&&epoch===networkEpoch&&navigator.onLine!==false).finally(()=>{clearTimeout(timer);networkProbePending=null});
  return networkProbePending;

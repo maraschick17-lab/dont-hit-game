@@ -63,22 +63,20 @@ final class RewardedProviderSmoke: XCTestCase {
         let offer = app.buttons["WATCH AD · 40% FUEL"]
         let retry = app.buttons["RETRY CONNECTION"]
         let hud = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "ORBIT ·")).firstMatch
-        let deadline = Date().addingTimeInterval(25)
-        var retried = false
-        var enteredOrbit = false
-        while Date() < deadline && !offer.exists {
-            if hud.exists { enteredOrbit = true }
-            if !retried && retry.exists && retry.isEnabled && retry.isHittable {
-                retried = true
-                retry.tap()
-            }
-            Thread.sleep(forTimeInterval: 0.25)
+        // Do not query a transient RETRY CONNECTION element repeatedly while
+        // WebKit is completing its initial HTTPS probe. XCTest's exists and
+        // isEnabled use separate snapshots and the element can vanish between
+        // them. Wait for the actual offer first; only retry a persistent gate.
+        var offerReady = offer.waitForExistence(timeout: 25)
+        if !offerReady && retry.waitForExistence(timeout: 5) && retry.isEnabled && retry.isHittable {
+            retry.tap()
+            offerReady = offer.waitForExistence(timeout: 25)
         }
-        if !offer.exists {
+        if !offerReady {
             capture("QA fuel offer missing")
-            print("Actual native orbit entry observed: \(enteredOrbit); UI: \(app.debugDescription)")
+            print("Actual native orbit HUD present: \(hud.exists); UI: \(app.debugDescription)")
         }
-        XCTAssertTrue(offer.exists, "Real orbit depletion must expose optional demo offer")
+        XCTAssertTrue(offerReady && offer.exists, "Real orbit depletion must expose optional demo offer")
         let replay = app.buttons["FLY AGAIN ∞"]
         XCTAssertTrue(replay.exists && replay.isEnabled, "Free replay remains available before opt-in")
         let record = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Personal best:")).firstMatch

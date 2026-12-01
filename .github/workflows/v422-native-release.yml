@@ -64,7 +64,7 @@ jobs:
           persist-credentials: false
       - name: Verify pending score recovery including native storage adapter
         shell: bash
-        run: node --test tests/leaderboard-recovery.cjs test.cjs tests/fuel-feedback.cjs tests/rewarded-fuel.cjs tests/native-save-layout.cjs tests/campaign-steering.cjs
+        run: node --test tests/leaderboard-recovery.cjs test.cjs tests/fuel-feedback.cjs tests/rewarded-fuel.cjs tests/native-save-layout.cjs tests/campaign-steering.cjs tests/native-connectivity-budget.cjs
       - name: Exercise pure fail-closed production ad policy
         shell: bash
         run: |

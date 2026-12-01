@@ -172,6 +172,9 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
           // Exact endpoint only; Swift independently enforces the destination and verb.
           const mode = '\(scoreMode.rawValue)';
           Object.defineProperty(window, 'rushScoreMode', {value: mode});
+          // The HTTPS request is still bounded by its native URLSession deadline.
+          // The extra JS budget covers delivery back through a busy WKWebView.
+          Object.defineProperty(window, 'rushNativeReachabilityBridge', {value: true});
           const gameKeys = new Set(['dh_bank','dh_best','dh_owned','dh_mute','rto_endless_records_v1','rto_endless_unlocked_v1','rto_endless_perfect_v1','rto_campaign_records_v1','rto_daily_records_v1','rto_orbit_livery_v1']);
           let gameValues = {};
           try {
