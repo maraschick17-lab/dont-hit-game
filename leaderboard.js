@@ -1,4 +1,13 @@
 (() => {
+  // Native QA explicitly declares its transport. Offline demo builds keep
+  // local records without exposing an unsupported board or queuing scores.
+  const scoreMode = window.rushScoreMode;
+  if (scoreMode === 'offline') {
+    document.documentElement.classList.add('scores-disabled');
+    window.rememberCampaign = () => {};
+    return;
+  }
+  const readOnly = scoreMode === 'liveReadOnly';
   const endpoint = 'https://dont-hit-scores.onrender.com/scores';
   const dialog = document.querySelector('#scoreboard');
   const status = dialog.querySelector('[role=status]');
@@ -25,16 +34,18 @@
   // held only for this session until the player resolves the older attempt.
   let newerFinish = null;
   let confirmingDiscard = false;
-  try { pending = JSON.parse(localStorage.getItem('dh_pending_campaign')); } catch {}
+  const nativePending = window.rushNativePending;
+  try { pending = JSON.parse(nativePending ? nativePending.get() : localStorage.getItem('dh_pending_campaign')); } catch {}
   function persist(run) {
     pending = run;
     try {
-      if (run) localStorage.setItem('dh_pending_campaign', JSON.stringify(run));
+      if (nativePending) nativePending.set(run ? JSON.stringify(run) : null);
+      else if (run) localStorage.setItem('dh_pending_campaign', JSON.stringify(run));
       else localStorage.removeItem('dh_pending_campaign');
     } catch {}
   }
   function syncForm() {
-    form.hidden = !pending;
+    form.hidden = readOnly || !pending;
     input.readOnly = !!pending?.initials || posting;
     if (pending?.initials) input.value = pending.initials;
     submit.disabled = posting || confirmingDiscard;
@@ -81,7 +92,7 @@
     } finally { clearTimeout(timer); }
   }
   window.rememberCampaign = stages => {
-    if (stages.length !== 4 || !stages.every((stage, index) => stage.stage === index)) return;
+    if (readOnly || stages.length !== 4 || !stages.every((stage, index) => stage.stage === index)) return;
     const finish = {id:crypto.randomUUID(), stages:stages.map(s => ({
       stage:s.stage, score:s.score, ms:Math.round(s.seconds * 1000)
     }))};
@@ -119,7 +130,7 @@
   }
   form.onsubmit = async event => {
     event.preventDefault();
-    if (!pending || posting || confirmingDiscard) return;
+    if (readOnly || !pending || posting || confirmingDiscard) return;
     const initials = pending.initials || input.value.trim().toUpperCase();
     if (!/^[A-Z0-9]{1,3}$/.test(initials)) { status.textContent = 'Enter 1–3 letters or digits.'; return; }
     // Keep an identical payload after a timeout, including across reloads.
