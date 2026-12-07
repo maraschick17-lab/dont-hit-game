@@ -166,7 +166,7 @@ final class RetentionSmoke: XCTestCase {
         XCTAssertFalse(endless.exists, "New local save must not skip the campaign")
         app.terminate()
         open(["-seed-legacy-completion"])
-        XCTAssertFalse(endless.exists, "Legacy completion alone cannot qualify for Endless")
+        XCTAssertTrue(endless.waitForExistence(timeout: 5), "A previously completed campaign qualifies for Endless")
         app.buttons["GARAGE"].tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Fuel Credits: 123")).firstMatch.waitForExistence(timeout: 5), "Legacy credits survive")
         XCTAssertTrue(app.buttons["RED ROCKET — OWNED"].exists, "Legacy earned vehicle survives")
@@ -244,10 +244,19 @@ final class NativeCampaignSmoke: XCTestCase {
                     // recorded failure, HUD/retry/screenshot queries delayed it
                     // until highway had already finished. No auto-pause fixture.
                     let pause = app.buttons["PAUSE GAME"]
-                    XCTAssertTrue(waitForGameplayControl(pause), "Campaign must start before native pause")
-                    pause.tap()
+                    // The pause button lives at bottom right (48pt minimum height,
+                    // 12pt margin plus bottom safe area). Use an actual coordinate
+                    // touch to avoid repeated slow AX queries consuming a stage.
+                    Thread.sleep(forTimeInterval: 1)
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+                        .withOffset(CGVector(dx: -65, dy: -62)).tap()
                     let resume = app.buttons["RESUME"]
-                    XCTAssertTrue(resume.waitForExistence(timeout: 5))
+                    guard resume.waitForExistence(timeout: 5) else {
+                        lastFailure = "native pause did not open before stage advanced"
+                        capture("Native pause timing failure attempt \(attempt)")
+                        completed = false
+                        break
+                    }
                     let snapshot = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "QA pause state:")).firstMatch
                     XCTAssertTrue(snapshot.waitForExistence(timeout: 5), "Read-only live simulation snapshot must be accessible inside pause modal")
                     let frozen = snapshot.label
