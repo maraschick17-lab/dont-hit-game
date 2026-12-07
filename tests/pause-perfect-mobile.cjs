@@ -4,11 +4,11 @@ const html=fs.readFileSync('index.html','utf8'),board=fs.readFileSync('leaderboa
 const marker='draw()})();';
 assert.equal(html.split(marker).length,2);
 const source=html.replace(marker,"window.__pauseQA={state:()=>({running,manualPaused,networkPaused,stage,elapsed,stageProgress,fuel,score,roadOffset,playerPos,targetPos,objects:objects.map(o=>({...o})),orbit:endless&&{time:endless.time,distance:endless.distance,score:endless.score},campaign:campaign.map(x=>x.stage),qualifies:campaignQualifies(campaign,campaignRecovery)}),safe:()=>{objects=[];spawn=100},complete:()=>{stageProgress=30},collision:()=>{fuel=20;crash(false)}};draw()})();");
-(async()=>{const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required']});
+(async()=>{const browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,headless:true,args:['--autoplay-policy=no-user-gesture-required']});
 try{for(const device of ['iPhone 13','iPhone SE']){
  const context=await browser.newContext({...devices[device],defaultBrowserType:'chromium'}),page=await context.newPage(),errors=[],external=[];
  page.on('pageerror',e=>errors.push(String(e)));
- await page.addInitScript(()=>{Object.defineProperty(window,'rushScoreMode',{value:'offline'});});
+ await page.addInitScript(()=>{Object.defineProperty(window,'rushScoreMode',{value:'offline'});window.rushNativeRewarded={showFuel:async()=>true};});
  await page.route('**/*',route=>{const u=new URL(route.request().url());if(u.origin!=='http://127.0.0.1:4173'){external.push(u.href);return route.abort()}
  if(u.pathname==='/')return route.fulfill({contentType:'text/html',body:source});
  if(u.pathname==='/leaderboard.js')return route.fulfill({contentType:'application/javascript',body:board});
@@ -25,7 +25,7 @@ try{for(const device of ['iPhone 13','iPhone SE']){
  assert.equal(await page.locator('[data-scores]').isVisible(),false);
  // Simulate a real legacy save, including earned cosmetics and unrelated records.
  await page.evaluate(()=>{localStorage.setItem('rto_endless_unlocked_v1','true');localStorage.setItem('dh_bank','123');localStorage.setItem('dh_owned','[true,true,false,false]');localStorage.setItem('rto_campaign_records_v1','{"score":1234,"finishes":1,"seconds":120}')});
- await page.reload();assert(await page.locator('#endlessLocked').isVisible());assert.equal(await page.locator('#endless').count(),0);
+ await page.reload();assert(await page.locator('#endless').isVisible());
  await tap('#garage');assert.match(await page.locator('#box').innerText(),/Fuel Credits: 123/);assert.match(await page.locator('#box').innerText(),/RED ROCKET — OWNED/);
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('rto_campaign_records_v1')).score),1234);
  assert.equal(await page.evaluate(()=>localStorage.getItem('rto_endless_perfect_v1')),null);
@@ -34,10 +34,10 @@ try{for(const device of ['iPhone 13','iPhone SE']){
  await paused();await tap('#exitGame');await tap('#stayPaused');assert((await state()).manualPaused);await resume();
  await paused();await tap('#exitGame');await tap('#confirmExit');assert.equal((await state()).running,false);assert(await page.locator('#endlessLocked').isVisible());assert(await page.locator('#go').isVisible());
  await tap('#go');await running();await page.evaluate(()=>window.__pauseQA.collision());
- await tap('#freeRecovery');await running();await page.evaluate(()=>window.__pauseQA.safe());await paused();await resume();
+ await tap('#rewardedCrash');await page.getByText('RESUME ASSISTED RUN',{exact:true}).waitFor();await tap('#rewardedCrash');await running();await page.evaluate(()=>window.__pauseQA.safe());await paused();await resume();
  for(let i=0;i<4;i++){assert.equal((await state()).stage,i);await finish();if(i<3){await tap('#nextstage');await running()}}
  assert.match(await page.locator('#box h1').innerText(),/ASSISTED/);
- assert.equal(await page.evaluate(()=>localStorage.getItem('rto_endless_unlocked_v1')),null);assert.equal(await page.evaluate(()=>localStorage.getItem('rto_endless_perfect_v1')),null);
+ assert.equal(await page.evaluate(()=>localStorage.getItem('rto_endless_unlocked_v1')),'true');assert.equal(await page.evaluate(()=>localStorage.getItem('rto_endless_perfect_v1')),null);assert(await page.locator('#endless').isVisible());
  await tap('#nextstage');await running();
  for(let i=0;i<4;i++){assert.equal((await state()).stage,i);await page.evaluate(()=>window.__pauseQA.safe());await paused();await resume();await finish();if(i<3){assert.match(await page.locator('#box').innerText(),new RegExp('Perfect run: '+(i+1)+' / 4'));await tap('#nextstage');await running()}}
  assert((await state()).qualifies);assert.equal(await page.evaluate(()=>localStorage.getItem('rto_endless_unlocked_v1')),'true');assert.equal(await page.evaluate(()=>localStorage.getItem('rto_endless_perfect_v1')),'true');
@@ -48,6 +48,6 @@ try{for(const device of ['iPhone 13','iPhone SE']){
  await tap('#daily');await tap('#dailyStart');await running();await paused();await resume();await paused();await tap('#exitGame');await tap('#confirmExit');
  assert(await page.locator('#endless').isVisible());assert.equal(await page.evaluate(()=>localStorage.getItem('dh_pending_campaign')),null);
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
- console.log(device+': pause/resume, confirmed exit, assisted rejection, four-stage perfect unlock, persistence, daily/endless pause and offline score isolation passed');
+ console.log(device+': pause/resume, confirmed exit, assisted unlock, four-stage perfect unlock, persistence, daily/endless pause and offline score isolation passed');
  await context.close();
 }}finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

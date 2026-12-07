@@ -102,12 +102,6 @@ assert(!/selectedStage|worldsMenu|data-world|UNLOCK WORLDS/.test(candidate));
     await page.locator('#again').waitFor({state:'visible'});
    };
    await collision();
-   assert.equal(await page.locator('#rewardedCrash').count(),0);
-   await tapStage('#freeRecovery',0);
-   assert.equal((await recovery()).freeUsed,true);
-   assert.equal((await recovery()).assisted,true);
-   assert.equal(await page.evaluate(()=>window.__recoveryFixtureCalls()),0);
-   await collision();
    assert.equal(await page.locator('#freeRecovery').count(),0);
    const offer=page.locator('#rewardedCrash');
    for(let attempt=1;attempt<=2;attempt++){
@@ -130,7 +124,7 @@ assert(!/selectedStage|worldsMenu|data-world|UNLOCK WORLDS/.test(candidate));
     if(attempt===3)await collision();
    }
    // Finish the assisted campaign via genuine UI transitions with test-only
-   // progress advancement, and assert no legacy score callback or orbit unlock.
+   // progress advancement, and assert no legacy score callback but orbit unlocked.
    for(let s=0;s<4;s++){
     await page.evaluate(()=>window.__qa.complete());
     await page.locator('#nextstage').waitFor({state:'visible'});
@@ -138,16 +132,19 @@ assert(!/selectedStage|worldsMenu|data-world|UNLOCK WORLDS/.test(candidate));
    }
    assert.match(await page.locator('#box h1').innerText(),/ORBIT ACHIEVED — ASSISTED/);
    assert.equal(await page.evaluate(()=>window.__qaFinish===undefined),true);
-   assert.equal(await page.locator('#endless').count(),0);
+   assert.equal(await page.locator('#endless').count(),1);
+   assert.equal(await page.evaluate(()=>localStorage.getItem('rto_endless_unlocked_v1')),'true');
+   assert.equal(await page.evaluate(()=>localStorage.getItem('rto_endless_perfect_v1')),null);
    await tapStage('#nextstage',0);
    assert.equal((await recovery()).freeUsed,false);
    assert.equal((await recovery()).assisted,false);
    await collision();
-   assert.equal(await page.locator('#freeRecovery').count(),1);
+   assert.equal(await page.locator('#freeRecovery').count(),0);
+   assert.equal(await page.locator('#rewardedCrash').count(),1);
    await tapStage('#again',0);
    assert.equal((await recovery()).freeUsed,false);
    assert.deepEqual(errors,[]);
-   console.log(device+': recovery UI fixture: free first, declined/no-fill, two separate earned resumes, assisted score isolation, free restart passed');
+   console.log(device+': recovery UI fixture: rewarded first, declined/no-fill, two separate earned resumes, assisted score isolation, free restart passed');
    await context.close();
   }
 
