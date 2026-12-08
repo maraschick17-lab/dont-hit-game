@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(git rev-parse --show-toplevel)"
-[[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/engineering/v423-native-rewarded-ads ]] || { echo 'Refusing non-manual or wrong-branch signing' >&2; exit 2; }
+[[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/engineering/v424-rewarded-progression-release ]] || { echo 'Refusing non-manual or wrong-branch signing' >&2; exit 2; }
 # Refuse to use signing assets until the public policy and support gates are approved.
 python3 ios/release/verify-release-gates.py "${BUILD_NUMBER:-}"
 printf '%s\n' 'rush-to-orbit-ads-v1:disabled' | cmp - ad-activation.txt
