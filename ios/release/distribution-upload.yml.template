@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   internal-upload:
-    if: github.ref == 'refs/heads/engineering/v423-native-rewarded-ads'
+    if: github.ref == 'refs/heads/engineering/v424-rewarded-progression-release'
     runs-on: macos-26-intel
     environment: testflight
     timeout-minutes: 30
