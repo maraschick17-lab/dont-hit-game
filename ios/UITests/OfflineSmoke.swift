@@ -373,6 +373,10 @@ final class InformationSmoke: XCTestCase {
             XCTAssertTrue(close.waitForExistence(timeout: 5))
             let content = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", phrase)).firstMatch
             XCTAssertTrue(content.waitForExistence(timeout: 5))
+            if phrase.contains("Connect to Wi-Fi") {
+                XCTAssertTrue(app.buttons["REPORT INAPPROPRIATE AD"].waitForExistence(timeout: 5),
+                              "Support must provide an explicit in-app advertisement reporting action")
+            }
             if !close.isHittable { app.swipeUp() }
             XCTAssertTrue(close.isHittable)
             close.tap()
