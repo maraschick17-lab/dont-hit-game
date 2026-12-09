@@ -76,21 +76,15 @@ final class RewardedProviderSmoke: XCTestCase {
             capture("QA fuel offer missing")
             print("Actual native orbit HUD present: \(hud.exists); UI: \(app.debugDescription)")
         }
-        XCTAssertTrue(offerReady && offer.exists, "Real orbit depletion must expose optional demo offer")
+        XCTAssertTrue(offerReady, "Real orbit depletion must expose the crash ad intro")
         let replay = app.buttons["FLY AGAIN ∞"]
-        XCTAssertTrue(replay.exists && replay.isEnabled, "Free replay remains available before opt-in")
         let record = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Personal best:")).firstMatch
-        XCTAssertTrue(record.waitForExistence(timeout: 5))
-        let unassistedRecord = record.label
-        if !offer.isHittable { app.swipeUp() }
-        XCTAssertTrue(offer.isHittable)
-        capture("QA optional Google demo fuel offer")
+        var unassistedRecord: String?
         func completeDemo() throws {
-        offer.tap()
-
+        // Do not tap the ad offer: it must begin automatically after the intro.
         let resume = app.buttons["RESUME ASSISTED FLIGHT"]
         let noReward = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "No reward earned.")).firstMatch
-        let loading = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Loading optional ad")).firstMatch
+        let loading = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Loading ad")).firstMatch
         // Google's demo video may take 30 seconds; never click a creative,
         // advertiser CTA, or a Skip button. Only close an explicitly labeled
         // full-screen ad control after allowing the creative to complete.
@@ -170,25 +164,28 @@ final class RewardedProviderSmoke: XCTestCase {
         }
         XCTAssertTrue(resume.exists, "Real Google SDK reward plus dismissal must grant fuel; no-fill/consent/creative failures are not passes")
         XCTAssertFalse(noReward.exists)
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Fuel earned.")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Recovery earned.")).firstMatch.exists)
         capture("QA actual SDK reward received")
+        XCTAssertTrue(record.waitForExistence(timeout: 8))
+        if let old = unassistedRecord { XCTAssertEqual(record.label, old, "Assisted travel must not alter personal records") }
+        else { unassistedRecord = record.label }
+        XCTAssertTrue(replay.exists && replay.isEnabled, "Free replay remains available after ad dismissal")
         if !resume.isHittable { app.swipeUp() }
         XCTAssertTrue(resume.isHittable)
         resume.tap()
         let hud = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "ORBIT ·")).firstMatch
         XCTAssertTrue(hud.waitForExistence(timeout: 8), "Assisted flight resumes through real connectivity gate")
-        XCTAssertTrue(replay.waitForExistence(timeout: 15), "Next depletion must return to free replay")
-        XCTAssertTrue(offer.exists && offer.isEnabled, "A distinct depletion may offer another optional reward")
-        XCTAssertTrue(record.waitForExistence(timeout: 5))
-        XCTAssertEqual(record.label, unassistedRecord, "Assisted travel must not alter personal records")
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Assisted flight")).firstMatch.exists)
-        capture("QA later depletion, assisted result excluded")
+        XCTAssertTrue(offer.waitForExistence(timeout: 20), "Next depletion must start another distinct ad intro")
         }
         try completeDemo()
-        XCTAssertTrue(replay.isEnabled)
-        if !offer.isHittable { app.swipeUp() }
-        XCTAssertTrue(offer.isHittable)
         try completeDemo()
-        XCTAssertTrue(replay.isEnabled, "Free restart remains available after multiple completed ads")
+        // Third incident is an opt-out check: no action should be required to
+        // start a new free run once the user declines the pre-ad intro.
+        let skip = app.buttons["SKIP AD · FREE RESTART AVAILABLE"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 15))
+        XCTAssertTrue(skip.isHittable)
+        skip.tap()
+        XCTAssertTrue(replay.exists && replay.isEnabled, "Free restart remains available after skipping")
+        capture("QA crash ad intro skipped")
     }
 }
