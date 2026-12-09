@@ -355,7 +355,8 @@ function offerRunContinuation({id,label,opportunity,valid,grant,resume}){
  const skip=document.createElement('button');skip.className='alt';skip.id='skipCrashAd';skip.textContent='SKIP AD · FREE RESTART AVAILABLE';
  const status=document.createElement('p');status.setAttribute('role','status');status.className='record-detail';
  const intro=document.createElement('p');intro.className='record-detail';intro.textContent='AD BREAK: Earn this recovery by completing the ad. Skip for a free restart.';
- const title=box.querySelector('h1');if(title)title.after(intro,b,skip,status);else box.append(intro,b,skip,status);
+ const title=box.querySelector('h1');if(title)title.after(intro,skip,b,status);else box.append(intro,skip,b,status);
+ box.scrollTop=0;
  let remaining=5000,previous=performance.now(),timer=null;
  const stopTimer=()=>{if(timer!==null){clearInterval(timer);timer=null}};
  const validScreen=()=>!running&&b.isConnected&&valid()&&!opportunity.used;
@@ -389,9 +390,12 @@ function offerRunContinuation({id,label,opportunity,valid,grant,resume}){
   const now=performance.now(),dt=Math.min(250,Math.max(0,now-previous));previous=now;
   if(!validScreen()){stopTimer();return}
   if(!ready())return;
+  const bounds=skip.getBoundingClientRect();
+  if(bounds.height<=0||bounds.top<0||bounds.bottom>window.innerHeight)return;
   remaining-=dt;
   if(remaining<=0){stopTimer();void runAd();return}
-  status.textContent='Ad starts in '+Math.ceil(remaining/1000)+' seconds. You can skip.';
+  const message='Ad starts in '+Math.ceil(remaining/1000)+' seconds. You can skip.';
+  if(status.textContent!==message)status.textContent=message;
  },200);
 }
 function resumeOrbit(e){
