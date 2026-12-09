@@ -46,8 +46,9 @@ targets:
         CFBundleDisplayName: RUSH TO ORBIT
         GADApplicationIdentifier: "$(RTO_ADMOB_APP_ID)"
         GADDelayAppMeasurementInit: true
-        RTOProductionRewardedUnit: "ca-app-pub-8693607094016406/1602792363"
+        RTOProductionRewardedUnit: "ca-app-pub-8693607094016406/6463126987"
         RTOProductionRewardedEnabled: false
+        RTOProductionInterstitialUnitVerified: false
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         UILaunchScreen: {}
