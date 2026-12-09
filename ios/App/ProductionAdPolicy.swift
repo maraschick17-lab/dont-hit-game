@@ -8,7 +8,7 @@ enum ProductionAdPolicy {
     static let bundleID = "com.maraschick.rushtoorbit"
     static let storeID: UInt64 = 6839836090
     static let applicationID = "ca-app-pub-8693607094016406~7461302905"
-    static let productionUnit = "ca-app-pub-8693607094016406/1602792363"
+    static let productionUnit = "ca-app-pub-8693607094016406/6463126987"
     static let activationURL = URL(string: "https://dont-hit-game.onrender.com/ad-activation.txt")!
     static func permitsBuild(enabled: Bool, physicalRelease: Bool, application: String?, unit: String?) -> Bool {
         enabled && physicalRelease && application == applicationID && unit == productionUnit
