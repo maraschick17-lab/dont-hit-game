@@ -4,9 +4,9 @@ const fn=source.slice(source.indexOf('function offerRunContinuation('),source.in
 function harness(reply){
  const e={rocks:[],shots:[],rockTimer:0,opportunity:{pending:false,earned:false,used:false}},buttons=[],choice={disabled:false};
  let clock=0,nextTimer=0;const timers=new Map();
- const create=()=>({isConnected:true,setAttribute(){},addEventListener(){},hidden:false,disabled:false});
+ const create=()=>({isConnected:true,setAttribute(){},addEventListener(){},getBoundingClientRect(){return {height:44,top:20,bottom:64}},hidden:false,disabled:false});
  choice.addEventListener=(event,fn)=>{choice.onChoice=fn};
- const ctx={endless:e,running:false,networkTask:null,fuel:0,H:844,playerPos:1,playerY:.78,playerLane:1,stage:0,campaignRecovery:{freeUsed:false,assisted:false},dailyCampaign:null,objects:[],particles:[],spawn:0,controls:{style:{}},panel:{style:{display:'flex'}},performance:{now:()=>clock},setInterval(fn){const id=++nextTimer;timers.set(id,fn);return id},clearInterval(id){timers.delete(id)},requestAnimationFrame(){},orbitLoop(){},loop(){},engineStart(){},audio:null,window:{rushNativeRewarded:{showFuel:async()=>typeof reply==='function'?reply():reply}},document:{visibilityState:'visible',createElement:create},box:{querySelector(){return null},append(...nodes){buttons.push(...nodes)},querySelectorAll(){return [choice,...buttons.filter(x=>x.id)]}},gateStart(fn){fn()},console};
+ const ctx={endless:e,running:false,networkTask:null,fuel:0,H:844,playerPos:1,playerY:.78,playerLane:1,stage:0,campaignRecovery:{freeUsed:false,assisted:false},dailyCampaign:null,objects:[],particles:[],spawn:0,controls:{style:{}},panel:{style:{display:'flex'}},performance:{now:()=>clock},setInterval(fn){const id=++nextTimer;timers.set(id,fn);return id},clearInterval(id){timers.delete(id)},requestAnimationFrame(){},orbitLoop(){},loop(){},engineStart(){},audio:null,window:{innerHeight:844,rushNativeRewarded:{showFuel:async()=>typeof reply==='function'?reply():reply}},document:{visibilityState:'visible',createElement:create},box:{querySelector(){return null},append(...nodes){buttons.push(...nodes)},querySelectorAll(){return [choice,...buttons.filter(x=>x.id)]}},gateStart(fn){fn()},console};
  vm.createContext(ctx);vm.runInContext(fn,ctx);
  const tick=ms=>{for(let i=0;i<ms;i+=200){clock+=200;for(const fn of [...timers.values()])fn()}};
  const button=(id='rewardedFuel')=>buttons.find(x=>x.id===id);
@@ -27,7 +27,8 @@ test('every crash countdown begins once only after visible opt-out time',async()
  h.ctx.offerOrbitCrashRecovery(h.e);
  h.ctx.panel.style.display='none';h.tick(8000);assert.equal(calls,0);
  h.ctx.panel.style.display='flex';h.ctx.document.visibilityState='hidden';h.tick(8000);assert.equal(calls,0);
- h.ctx.document.visibilityState='visible';h.tick(4800);assert.equal(calls,0);
+ h.ctx.document.visibilityState='visible';h.ctx.window.innerHeight=50;h.tick(8000);assert.equal(calls,0);
+ h.ctx.window.innerHeight=844;h.tick(4800);assert.equal(calls,0);
  h.tick(200);await new Promise(setImmediate);assert.equal(calls,1);
  h.tick(15000);await new Promise(setImmediate);assert.equal(calls,1);
  assert.equal(h.e.opportunity.earned,true);assert.equal(h.ctx.fuel,40);
