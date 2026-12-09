@@ -31,6 +31,10 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
     static var productionBuildConfigured: Bool {
         #if !DEBUG && !targetEnvironment(simulator)
         let info = Bundle.main.infoDictionary ?? [:]
+        // The reviewed production rewarded unit cannot serve rewarded interstitials.
+        // Keep this candidate demo-only until a dedicated production unit is provisioned
+        // and the exact owner-protected distribution configuration is reviewed.
+        guard info["RTOProductionInterstitialUnitVerified"] as? Bool == true else { return false }
         return ProductionAdPolicy.permitsBuild(
             enabled: info["RTOProductionRewardedEnabled"] as? Bool == true,
             physicalRelease: true,
@@ -81,10 +85,10 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
         return true
     }
 
-    private static let demoUnit = "ca-app-pub-3940256099942544/1712485313"
+    private static let demoUnit = "ca-app-pub-3940256099942544/6978759866"
     private let qaLog = Logger(subsystem: "com.maraschick.rushtoorbit.qa", category: "rewarded-demo")
     private var pending: ((Bool) -> Void)?
-    private var ad: RewardedAd?
+    private var ad: RewardedInterstitialAd?
     private var earned = false
     private var privacyBusy = false
     private var started = false
@@ -189,7 +193,7 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
             }
             do {
                 let unit = Self.testEnabled ? Self.demoUnit : ProductionAdPolicy.productionUnit
-                let ad = try await RewardedAd.load(with: unit, request: Request())
+                let ad = try await RewardedInterstitialAd.load(with: unit, request: Request())
                 if !Self.testEnabled {
                     guard await self.productionAuthorized(), ConsentInformation.shared.canRequestAds else {
                         self.finish(false); return
@@ -197,7 +201,7 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
                 }
                 guard self.pending != nil, controller.viewIfLoaded?.window != nil,
                       controller.presentedViewController == nil else { self.finish(false); return }
-                if Self.testEnabled { self.qaLog.notice("Google demo rewarded ad loaded") }
+                if Self.testEnabled { self.qaLog.notice("Google demo rewarded interstitial loaded") }
                 self.ad = ad
                 ad.fullScreenContentDelegate = self
                 ad.present(from: controller) { [weak self] in
