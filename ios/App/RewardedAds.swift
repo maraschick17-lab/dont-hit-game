@@ -104,6 +104,7 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
     private var warmingCrash = false
     private var sdkStarting = false
     private var lastFullScreen: TimeInterval = -.infinity
+    private var crashRequest: UUID?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     private func startSDK() async -> Bool {
@@ -214,9 +215,18 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
             }
             cachedCrash = nil
             let deadline = now + 1.5
+            let request = UUID()
+            crashRequest = request
             pending = completion
             Task { @MainActor in
-                guard await self.productionAuthorized(), self.now <= deadline,
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard self.crashRequest == request, self.crashAd == nil else { return }
+                self.finish(false)
+            }
+            Task { @MainActor in
+                let authorized = await self.productionAuthorized()
+                guard self.crashRequest == request else { return }
+                guard authorized, self.now <= deadline,
                       ConsentInformation.shared.canRequestAds, self.pending != nil,
                       controller.viewIfLoaded?.window != nil, controller.presentedViewController == nil,
                       UIApplication.shared.applicationState == .active else { self.finish(false); return }
@@ -294,6 +304,7 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
     private func finish(_ success: Bool) {
         let callback = pending
         pending = nil
+        crashRequest = nil
         ad = nil
         crashAd = nil
         earned = false
