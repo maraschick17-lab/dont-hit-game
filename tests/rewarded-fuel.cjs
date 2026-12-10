@@ -1,12 +1,13 @@
 const assert=require('node:assert/strict'),test=require('node:test'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('index.html','utf8');
 const fn=source.slice(source.indexOf('function offerRunContinuation('),source.indexOf('// Moving traffic uses world-forward speed'));
-function harness(reply){
+function harness(reply,crashReply){
  const e={rocks:[],shots:[],rockTimer:0,opportunity:{pending:false,earned:false,used:false}},buttons=[],choice={disabled:false};
  let clock=0,nextTimer=0;const timers=new Map();
  const create=()=>({isConnected:true,setAttribute(){},addEventListener(){},getBoundingClientRect(){return {height:44,top:20,bottom:64}},hidden:false,disabled:false});
  choice.addEventListener=(event,fn)=>{choice.onChoice=fn};
  const ctx={endless:e,running:false,networkTask:null,fuel:0,H:844,playerPos:1,playerY:.78,playerLane:1,stage:0,campaignRecovery:{freeUsed:false,assisted:false},dailyCampaign:null,objects:[],particles:[],spawn:0,controls:{style:{}},panel:{style:{display:'flex'}},performance:{now:()=>clock},setInterval(fn){const id=++nextTimer;timers.set(id,fn);return id},clearInterval(id){timers.delete(id)},requestAnimationFrame(){},orbitLoop(){},loop(){},engineStart(){},audio:null,window:{innerHeight:844,rushNativeRewarded:{showFuel:async()=>typeof reply==='function'?reply():reply}},document:{visibilityState:'visible',createElement:create},box:{querySelector(){return null},append(...nodes){buttons.push(...nodes)},querySelectorAll(){return [choice,...buttons.filter(x=>x.id)]}},gateStart(fn){fn()},console};
+ if(crashReply!==undefined)ctx.window.rushNativeRewarded.showCrash=async()=>typeof crashReply==='function'?crashReply():crashReply;
  vm.createContext(ctx);vm.runInContext(fn,ctx);
  const tick=ms=>{for(let i=0;i<ms;i+=200){clock+=200;for(const fn of [...timers.values()])fn()}};
  const button=(id='rewardedFuel')=>buttons.find(x=>x.id===id);
@@ -22,37 +23,36 @@ test('assisted orbit cannot update records or earn milestone cosmetics',()=>{con
 test('assisted campaign unlocks but cannot submit scores; fresh start resets flags',()=>{assert.match(source,/else if\(!campaignQualifies\(campaign,campaignRecovery\)\)\{save\('rto_endless_unlocked_v1',true\);box.innerHTML='<h1>ORBIT ACHIEVED — ASSISTED/);assert.match(source,/else\{window.rememberCampaign\(campaign\);campaignVictory\(final\)\}/);assert.match(source,/function start\(\)\{gateStart\(\(\)=>\{dailyCampaign=null;campaign=\[\];campaignRecovery=\{freeUsed:false,assisted:false,failed:false\}/);assert(source.includes('FREE NEW RUN'));assert(source.includes('Fuel Credits: '));assert(!/🪙|GOLDEN IDIOT| coins[ ·)]|Coins:/.test(source))});
 test('web without provider gets no free recovery or fake ad offer',()=>{const h=harness(false);h.ctx.window={};h.ctx.offerRewardedFuel(h.e);assert.equal(h.buttons.length,0);h.ctx.offerOrbitCrashRecovery(h.e);assert.equal(h.buttons.length,0)});
 
-test('every crash countdown begins once only after visible opt-out time',async()=>{
- let calls=0;const h=harness(()=>{calls++;return true});
+test('each foreground crash attempts one regular ad without granting a reward',async()=>{
+ let regular=0,rewarded=0;const h=harness(()=>{rewarded++;return true},()=>{regular++;return true});
  h.ctx.offerOrbitCrashRecovery(h.e);
- h.ctx.panel.style.display='none';h.tick(8000);assert.equal(calls,0);
- h.ctx.panel.style.display='flex';h.ctx.document.visibilityState='hidden';h.tick(8000);assert.equal(calls,0);
- h.ctx.document.visibilityState='visible';h.ctx.window.innerHeight=50;h.tick(8000);assert.equal(calls,0);
- h.ctx.window.innerHeight=844;h.tick(4800);assert.equal(calls,0);
- h.tick(200);await new Promise(setImmediate);assert.equal(calls,1);
- h.tick(15000);await new Promise(setImmediate);assert.equal(calls,1);
- assert.equal(h.e.opportunity.earned,true);assert.equal(h.ctx.fuel,40);
+ h.ctx.panel.style.display='none';h.tick(800);assert.equal(regular,0);
+ h.ctx.panel.style.display='flex';h.ctx.document.visibilityState='hidden';h.tick(800);assert.equal(regular,0);
+ h.ctx.document.visibilityState='visible';h.tick(200);await new Promise(setImmediate);
+ assert.equal(regular,1);assert.equal(rewarded,0);assert.equal(h.ctx.fuel,0);assert.equal(h.e.opportunity.earned,false);
+ h.tick(1000);await new Promise(setImmediate);assert.equal(regular,1);
+ assert.equal(h.button('skipCrashAd'),undefined);assert.equal(h.choice.disabled,false);
+ await h.button('rewardedCrash').onclick();assert.equal(rewarded,1);assert.equal(h.ctx.fuel,40);
  h.button('rewardedCrash').onclick();next(h);h.ctx.offerOrbitCrashRecovery(h.e);
- h.tick(5000);await new Promise(setImmediate);assert.equal(calls,2);
+ h.tick(200);await new Promise(setImmediate);assert.equal(regular,2);assert.equal(rewarded,1);
 });
-test('skip and other free choices cancel countdown and never grant reward',async()=>{
- for(const choose of [h=>h.button('skipCrashAd').onclick(),h=>h.choice.onChoice()]){
-  let calls=0;const h=harness(()=>{calls++;return true});h.ctx.offerOrbitCrashRecovery(h.e);
-  h.tick(1000);choose(h);h.tick(10000);await new Promise(setImmediate);
-  assert.equal(calls,0);assert.equal(h.ctx.fuel,0);assert.equal(h.e.opportunity.earned,false);
-  assert.equal(h.choice.disabled,false);
- }
+test('regular ad no-fill does not grant recovery or strand replay',async()=>{
+ let calls=0;const h=harness(false,()=>{calls++;throw Error('no fill')});h.ctx.offerOrbitCrashRecovery(h.e);
+ h.tick(200);await new Promise(setImmediate);h.tick(1000);await new Promise(setImmediate);
+ assert.equal(calls,1);assert.equal(h.ctx.fuel,0);assert.equal(h.e.opportunity.earned,false);
+ assert.equal(h.choice.disabled,false);assert.equal(h.button('rewardedCrash').disabled,false);
 });
-test('automatic no-fill requests once and remains freely restartable',async()=>{
- let calls=0;const h=harness(()=>{calls++;return false});h.ctx.offerOrbitCrashRecovery(h.e);
- h.tick(5000);await new Promise(setImmediate);h.tick(10000);await new Promise(setImmediate);
- assert.equal(calls,1);assert.equal(h.ctx.fuel,0);assert.equal(h.choice.disabled,false);
- assert.equal(h.button('rewardedCrash').disabled,false);
+test('regular ad and rewarded ad never overlap',async()=>{
+ let release,earned=0;const h=harness(()=>{earned++;return true},()=>new Promise(r=>release=r));
+ h.ctx.offerOrbitCrashRecovery(h.e);h.tick(200);assert.equal(h.choice.disabled,true);
+ await h.button('rewardedCrash').onclick();assert.equal(earned,0);release(true);await new Promise(setImmediate);
+ assert.equal(h.choice.disabled,false);await h.button('rewardedCrash').onclick();assert.equal(earned,1);
 });
-test('daily crash allows assisted recovery but never updates daily records',async()=>{
- const h=harness(true);h.ctx.endless=null;h.ctx.dailyCampaign='2026-12-09';
- h.ctx.offerCampaignRecovery(false,false);h.tick(5000);await new Promise(setImmediate);
- assert.equal(h.ctx.campaignRecovery.assisted,true);
+test('daily crash allows separately earned assisted recovery without daily records',async()=>{
+ const h=harness(true,true);h.ctx.endless=null;h.ctx.dailyCampaign='2026-12-09';
+ h.ctx.offerCampaignRecovery(false,false);h.tick(200);await new Promise(setImmediate);
+ assert.equal(h.ctx.campaignRecovery.assisted,false);
+ await h.button('rewardedCrash').onclick();assert.equal(h.ctx.campaignRecovery.assisted,true);
  assert.match(source,/function dailyVictory\(\)\{if\(campaignRecovery.assisted\)/);
  assert.match(source,/not eligible for daily records/);
 });
