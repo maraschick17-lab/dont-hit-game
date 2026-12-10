@@ -80,10 +80,44 @@ final class RewardedProviderSmoke: XCTestCase {
         let replay = app.buttons["FLY AGAIN ∞"]
         let record = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Personal best:")).firstMatch
         var unassistedRecord: String?
+        func dismissRegularCrashAd() throws {
+            let deadline = Date().addingTimeInterval(120)
+            var sawProvider = false
+            var closeAttempts = 0
+            while Date() < deadline {
+                if let surface = providerSurface(in: app) {
+                    sawProvider = true
+                    let preferences = surface.staticTexts["My data preferences"]
+                    if preferences.exists && preferences.isHittable {
+                        let rows = surface.otherElements.matching(NSPredicate(format: "label BEGINSWITH %@", "Don't sell or share my data"))
+                        let label = surface.staticTexts["Don't sell or share my data"]
+                        let save = surface.buttons["Save and close"]
+                        if let row = rows.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable && ["0","1"].contains(String(describing: $0.value ?? "")) }), label.isHittable, save.isHittable {
+                            if String(describing: row.value ?? "") != "1" { label.tap() }
+                            if row.exists && String(describing: row.value ?? "") == "1" { save.tap() }
+                        }
+                    } else if closeAttempts < 4, let close = availableClose(in: surface) {
+                        capture("QA automatic regular crash ad")
+                        close.tap()
+                        closeAttempts += 1
+                    }
+                } else if sawProvider && closeAttempts > 0 && offer.exists && offer.isEnabled && offer.isHittable {
+                    XCTAssertFalse(app.buttons["RESUME ASSISTED FLIGHT"].exists, "Regular advertisement must never grant a recovery")
+                    XCTAssertFalse(app.buttons["SKIP AD · FREE RESTART AVAILABLE"].exists)
+                    return
+                }
+                Thread.sleep(forTimeInterval: 1)
+            }
+            capture("QA automatic regular crash ad not dismissed")
+            XCTFail("A real ordinary Google demo ad must present and dismiss before optional recovery")
+        }
         func completeDemo() throws {
-        // Do not tap the ad offer: it must begin automatically after the intro.
+        try dismissRegularCrashAd()
+        XCTAssertTrue(offer.isEnabled && offer.isHittable)
+        offer.tap()
+        // The optional rewarded ad is requested only by the explicit recovery button.
         let resume = app.buttons["RESUME ASSISTED FLIGHT"]
-        let noReward = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "No reward earned.")).firstMatch
+        let noReward = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "No recovery earned.")).firstMatch
         let loading = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Loading ad")).firstMatch
         // Google's demo video may take 30 seconds; never click a creative,
         // advertiser CTA, or a Skip button. Only close an explicitly labeled
@@ -175,17 +209,15 @@ final class RewardedProviderSmoke: XCTestCase {
         resume.tap()
         let hud = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "ORBIT ·")).firstMatch
         XCTAssertTrue(hud.waitForExistence(timeout: 8), "Assisted flight resumes through real connectivity gate")
-        XCTAssertTrue(offer.waitForExistence(timeout: 20), "Next depletion must start another distinct ad intro")
+        XCTAssertTrue(offer.waitForExistence(timeout: 20), "Next depletion must start another distinct regular ad opportunity")
         }
         try completeDemo()
         try completeDemo()
-        // Third incident is an opt-out check: no action should be required to
-        // start a new free run once the user declines the pre-ad intro.
-        let skip = app.buttons["SKIP AD · FREE RESTART AVAILABLE"]
-        XCTAssertTrue(skip.waitForExistence(timeout: 15))
-        XCTAssertTrue(skip.isHittable)
-        skip.tap()
-        XCTAssertTrue(replay.exists && replay.isEnabled, "Free restart remains available after skipping")
-        capture("QA crash ad intro skipped")
+        // The third regular ad can be dismissed and the sole ordinary replay
+        // must remain available without watching another rewarded ad.
+        try dismissRegularCrashAd()
+        XCTAssertTrue(replay.exists && replay.isEnabled, "Ordinary replay remains available after dismissal")
+        XCTAssertFalse(app.buttons["SKIP AD · FREE RESTART AVAILABLE"].exists)
+        capture("QA one free replay choice without optional reward")
     }
 }
