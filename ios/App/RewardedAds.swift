@@ -31,10 +31,8 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
     static var productionBuildConfigured: Bool {
         #if !DEBUG && !targetEnvironment(simulator)
         let info = Bundle.main.infoDictionary ?? [:]
-        // The reviewed production rewarded unit cannot serve rewarded interstitials.
-        // Keep this candidate demo-only until a dedicated production unit is provisioned
-        // and the exact owner-protected distribution configuration is reviewed.
-        // New ad formats require two independently verified exact units before enabling production.
+        // Both exact format-specific units and the owner-protected distribution
+        // configuration must be verified before either production format can serve.
         guard info["RTOProductionCrashFormatsVerified"] as? Bool == true,
               info["RTOProductionInterstitialUnitVerified"] as? Bool == true else { return false }
         return ProductionAdPolicy.permitsBuild(
@@ -102,6 +100,7 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
     private var cachedCrash: InterstitialAd?
     private var cachedAt: TimeInterval = 0
     private var warmingCrash = false
+    private var privacyEpoch = 0
     private var sdkStarting = false
     private var lastFullScreen: TimeInterval = -.infinity
     private var crashRequest: UUID?
@@ -130,16 +129,17 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
               pending == nil, ConsentInformation.shared.canRequestAds,
               cachedCrash == nil || now - cachedAt > 3000 else { return }
         warmingCrash = true
+        let epoch = privacyEpoch
         cachedCrash = nil
         Task { @MainActor in
             defer { self.warmingCrash = false }
             guard await self.productionAuthorized(), await self.startSDK(),
                   await self.productionAuthorized(), ConsentInformation.shared.canRequestAds,
-                  !self.privacyBusy else { return }
+                  !self.privacyBusy, self.privacyEpoch == epoch else { return }
             do {
                 let candidate = try await InterstitialAd.load(with: ProductionAdPolicy.productionCrashUnit, request: Request())
                 guard await self.productionAuthorized(), ConsentInformation.shared.canRequestAds,
-                      !self.privacyBusy else { return }
+                      !self.privacyBusy, self.privacyEpoch == epoch else { return }
                 self.cachedCrash = candidate
                 self.cachedAt = self.now
             } catch { }
@@ -187,8 +187,10 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
     func privacy(from controller: UIViewController, completion: @escaping (Bool) -> Void) {
         guard Self.testEnabled || productionActive, pending == nil, !privacyBusy else { completion(false); return }
         privacyBusy = true
+        privacyEpoch += 1
+        cachedCrash = nil
         Task { @MainActor in
-            defer { self.privacyBusy = false }
+            defer { self.privacyBusy = false; self.warmCrash() }
             _ = await self.consent(from: controller)
             guard ConsentInformation.shared.privacyOptionsRequirementStatus == .required else {
                 completion(false); return
