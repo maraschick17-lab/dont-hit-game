@@ -1,0 +1,33 @@
+name: Private physical ad QA unsigned preflight
+on:
+  pull_request:
+    branches: [engineering/v425-regular-crash-interstitial]
+    paths: ['ios/**', '.github/workflows/physical-ad-qa.yml']
+permissions:
+  contents: read
+jobs:
+  physical-ad-qa:
+    if: github.head_ref == 'engineering/v425-regular-crash-physical-qa'
+    runs-on: macos-26-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Validate native storage and reward unit regressions
+        run: node --test tests/native-save-layout.cjs tests/rewarded-fuel.cjs tests/leaderboard-recovery.cjs
+      - name: Compile and inspect both unsigned device variants
+        run: |
+          set -euo pipefail
+          command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          bash -n ios/qa/prepare-physical-ad-qa.sh
+          bash ios/qa/prepare-physical-ad-qa.sh
+      - name: Package only the unsigned physical QA app
+        run: ditto -c -k --keepParent ios/PhysicalAdQA/Build/Products/Release-iphoneos/RushToOrbit.app /tmp/rto-physical-ad-qa-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rto-physical-ad-qa-unsigned-NOT-INSTALLABLE
+          path: /tmp/rto-physical-ad-qa-unsigned.zip
+          retention-days: 7
+          if-no-files-found: error
