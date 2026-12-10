@@ -117,7 +117,7 @@ final class RewardedProviderSmoke: XCTestCase {
         offer.tap()
         // The optional rewarded ad is requested only by the explicit recovery button.
         let resume = app.buttons["RESUME ASSISTED FLIGHT"]
-        let noReward = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "No recovery earned.")).firstMatch
+        let noReward = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "No reward earned.")).firstMatch
         let loading = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Loading ad")).firstMatch
         // Google's demo video may take 30 seconds; never click a creative,
         // advertiser CTA, or a Skip button. Only close an explicitly labeled
