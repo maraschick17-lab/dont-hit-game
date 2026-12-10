@@ -75,7 +75,9 @@ codesign --verify --deep --strict "$app"
 for asset in index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt; do cmp "$asset" "$app/Web/$asset"; done
 [[ "$(/usr/libexec/PlistBuddy -c 'Print RTOProductionRewardedEnabled' "$app/Info.plist")" == true ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print RTOProductionInterstitialUnitVerified' "$app/Info.plist")" == true ]]
-[[ "$(/usr/libexec/PlistBuddy -c 'Print RTOProductionRewardedUnit' "$app/Info.plist")" == ca-app-pub-8693607094016406/6463126987 ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print RTOProductionCrashFormatsVerified' "$app/Info.plist")" == true ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print RTOProductionCrashUnit' "$app/Info.plist")" == ca-app-pub-8693607094016406/4684879568 ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print RTOProductionRewardedUnit' "$app/Info.plist")" == ca-app-pub-8693607094016406/1602792363 ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print GADDelayAppMeasurementInit' "$app/Info.plist")" == true ]]
 test -s "$app/Assets.car"
 python3 - "$tmp/export.plist" "$fingerprint" "$profile_name" <<'PY'
