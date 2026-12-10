@@ -34,7 +34,9 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
         // The reviewed production rewarded unit cannot serve rewarded interstitials.
         // Keep this candidate demo-only until a dedicated production unit is provisioned
         // and the exact owner-protected distribution configuration is reviewed.
-        guard info["RTOProductionInterstitialUnitVerified"] as? Bool == true else { return false }
+        // New ad formats require two independently verified exact units before enabling production.
+        guard info["RTOProductionCrashFormatsVerified"] as? Bool == true,
+              info["RTOProductionInterstitialUnitVerified"] as? Bool == true else { return false }
         return ProductionAdPolicy.permitsBuild(
             enabled: info["RTOProductionRewardedEnabled"] as? Bool == true,
             physicalRelease: true,
@@ -85,10 +87,12 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
         return true
     }
 
-    private static let demoUnit = "ca-app-pub-3940256099942544/6978759866"
+    private static let demoUnit = "ca-app-pub-3940256099942544/1712485313"
+    private static let demoCrashUnit = "ca-app-pub-3940256099942544/4411468910"
     private let qaLog = Logger(subsystem: "com.maraschick.rushtoorbit.qa", category: "rewarded-demo")
     private var pending: ((Bool) -> Void)?
-    private var ad: RewardedInterstitialAd?
+    private var ad: RewardedAd?
+    private var crashAd: InterstitialAd?
     private var earned = false
     private var privacyBusy = false
     private var started = false
@@ -150,8 +154,10 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
         }
     }
 
-    func show(from controller: UIViewController, completion: @escaping (Bool) -> Void) {
+    func show(from controller: UIViewController, regularCrash: Bool = false, completion: @escaping (Bool) -> Void) {
         guard Self.testEnabled || productionActive, pending == nil, !privacyBusy,
+              // No unverified or incompatible production ad unit can serve either new format.
+              Self.testEnabled,
               controller.viewIfLoaded?.window != nil, controller.presentedViewController == nil else {
             completion(false); return
         }
@@ -192,23 +198,26 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
                 self.finish(false); return
             }
             do {
-                let unit = Self.testEnabled ? Self.demoUnit : ProductionAdPolicy.productionUnit
-                let ad = try await RewardedInterstitialAd.load(with: unit, request: Request())
-                if !Self.testEnabled {
-                    guard await self.productionAuthorized(), ConsentInformation.shared.canRequestAds else {
-                        self.finish(false); return
+                if regularCrash {
+                    let ad = try await InterstitialAd.load(with: Self.demoCrashUnit, request: Request())
+                    guard self.pending != nil, controller.viewIfLoaded?.window != nil,
+                          controller.presentedViewController == nil else { self.finish(false); return }
+                    self.crashAd = ad
+                    ad.fullScreenContentDelegate = self
+                    self.qaLog.notice("Google demo regular crash ad loaded")
+                    ad.present(from: controller)
+                } else {
+                    let ad = try await RewardedAd.load(with: Self.demoUnit, request: Request())
+                    guard self.pending != nil, controller.viewIfLoaded?.window != nil,
+                          controller.presentedViewController == nil else { self.finish(false); return }
+                    self.ad = ad
+                    ad.fullScreenContentDelegate = self
+                    self.qaLog.notice("Google demo optional rewarded ad loaded")
+                    ad.present(from: controller) { [weak self] in
+                        guard let self, self.ad === ad, self.pending != nil else { return }
+                        self.earned = true
+                        self.qaLog.notice("Google demo SDK earned-reward callback")
                     }
-                }
-                guard self.pending != nil, controller.viewIfLoaded?.window != nil,
-                      controller.presentedViewController == nil else { self.finish(false); return }
-                if Self.testEnabled { self.qaLog.notice("Google demo rewarded interstitial loaded") }
-                self.ad = ad
-                ad.fullScreenContentDelegate = self
-                ad.present(from: controller) { [weak self] in
-                    // The real SDK's earned-reward callback is the only grant path.
-                    guard let self, self.ad === ad, self.pending != nil else { return }
-                    self.earned = true
-                    if Self.testEnabled { self.qaLog.notice("Google demo SDK earned-reward callback") }
                 }
             } catch { if Self.testEnabled { self.qaLog.notice("Google demo ad load failed") }; self.finish(false) }
         }
@@ -216,11 +225,13 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
 
     func adWillPresentFullScreenContent(_ ad: FullScreenPresentingAd) { if Self.testEnabled { qaLog.notice("Google demo ad will present") } }
     func adDidDismissFullScreenContent(_ ad: FullScreenPresentingAd) {
+        if let current = crashAd, current === (ad as AnyObject), pending != nil { finish(true); return }
         guard let current = self.ad, current === (ad as AnyObject), pending != nil else { return }
         if Self.testEnabled { qaLog.notice("Google demo ad dismissed; earned=\(self.earned, privacy: .public)") }
         finish(earned)
     }
     func ad(_ ad: FullScreenPresentingAd, didFailToPresentFullScreenContentWithError error: Error) {
+        if let current = crashAd, current === (ad as AnyObject), pending != nil { finish(false); return }
         guard let current = self.ad, current === (ad as AnyObject), pending != nil else { return }
         finish(false)
     }
@@ -228,6 +239,7 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
         let callback = pending
         pending = nil
         ad = nil
+        crashAd = nil
         earned = false
         callback?(success)
     }
