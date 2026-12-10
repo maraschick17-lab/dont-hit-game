@@ -58,6 +58,7 @@ replace('        TARGETED_DEVICE_FAMILY: "1"','        TARGETED_DEVICE_FAMILY: "
 # are still required at runtime; no SDK requests from TestFlight.
 replace('        RTOProductionRewardedEnabled: false', '        RTOProductionRewardedEnabled: true')
 replace('        RTOProductionInterstitialUnitVerified: false', '        RTOProductionInterstitialUnitVerified: true')
+replace('        RTOProductionCrashFormatsVerified: false', '        RTOProductionCrashFormatsVerified: true')
 pathlib.Path('ios/project-distribution.yml').write_text(s)
 PY
 (cd ios && xcodegen generate --spec project-distribution.yml)
@@ -77,11 +78,13 @@ assert_plist CFBundleIdentifier com.maraschick.rushtoorbit
 assert_plist CFBundleVersion "$build"
 assert_plist CFBundleShortVersionString 4.23
 assert_plist GADApplicationIdentifier 'ca-app-pub-8693607094016406~7461302905'
-assert_plist RTOProductionRewardedUnit 'ca-app-pub-8693607094016406/6463126987'
+assert_plist RTOProductionRewardedUnit 'ca-app-pub-8693607094016406/1602792363'
 # Capability is not activation: the production identity and HTTPS marker
 # must still pass. This unsigned artifact cannot request production ads.
 assert_plist RTOProductionRewardedEnabled true
 assert_plist RTOProductionInterstitialUnitVerified true
+assert_plist RTOProductionCrashFormatsVerified true
+assert_plist RTOProductionCrashUnit 'ca-app-pub-8693607094016406/4684879568'
 assert_plist GADDelayAppMeasurementInit true
 python3 - "$app" <<'PY'
 import pathlib, plistlib, sys
