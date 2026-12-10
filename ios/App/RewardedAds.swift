@@ -41,7 +41,8 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
             enabled: info["RTOProductionRewardedEnabled"] as? Bool == true,
             physicalRelease: true,
             application: info["GADApplicationIdentifier"] as? String,
-            unit: info["RTOProductionRewardedUnit"] as? String)
+            unit: info["RTOProductionRewardedUnit"] as? String,
+            crashUnit: info["RTOProductionCrashUnit"] as? String)
         #else
         return false
         #endif
@@ -84,6 +85,7 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
         guard await productionAuthorized() else { return false }
         productionActive = true
         _ = await refreshConsentInfo()
+        warmCrash()
         return true
     }
 
@@ -97,6 +99,51 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
     private var privacyBusy = false
     private var started = false
     private var consentRefreshed = false
+    private var cachedCrash: InterstitialAd?
+    private var cachedAt: TimeInterval = 0
+    private var warmingCrash = false
+    private var sdkStarting = false
+    private var lastFullScreen: TimeInterval = -.infinity
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    private func startSDK() async -> Bool {
+        if started { return true }
+        guard !sdkStarting else { return false }
+        sdkStarting = true
+        defer { sdkStarting = false }
+        let config = MobileAds.shared.requestConfiguration
+        config.maxAdContentRating = GADMaxAdContentRating.general
+        config.publisherPrivacyPersonalizationState = .disabled
+        if !Self.testEnabled {
+            config.ageRestrictedTreatment = .child
+            config.coarseLocationCollectionEnabled = false
+            config.setPublisherFirstPartyIDEnabled(false)
+        }
+        _ = await MobileAds.shared.start()
+        started = true
+        return true
+    }
+
+    private func warmCrash() {
+        guard !Self.testEnabled, productionActive, !warmingCrash, !privacyBusy,
+              pending == nil, ConsentInformation.shared.canRequestAds,
+              cachedCrash == nil || now - cachedAt > 3000 else { return }
+        warmingCrash = true
+        cachedCrash = nil
+        Task { @MainActor in
+            defer { self.warmingCrash = false }
+            guard await self.productionAuthorized(), await self.startSDK(),
+                  await self.productionAuthorized(), ConsentInformation.shared.canRequestAds,
+                  !self.privacyBusy else { return }
+            do {
+                let candidate = try await InterstitialAd.load(with: ProductionAdPolicy.productionCrashUnit, request: Request())
+                guard await self.productionAuthorized(), ConsentInformation.shared.canRequestAds,
+                      !self.privacyBusy else { return }
+                self.cachedCrash = candidate
+                self.cachedAt = self.now
+            } catch { }
+        }
+    }
 
     private func refreshConsentInfo() async -> Bool {
         if consentInfoRefreshed { return true }
@@ -149,17 +196,35 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
                 try await ConsentForm.presentPrivacyOptionsForm(from: controller)
                 self.consentRefreshed = false
                 self.consentInfoRefreshed = false
+                self.cachedCrash = nil
                 completion(true)
             } catch { completion(false) }
         }
     }
 
-    func show(from controller: UIViewController, regularCrash: Bool = false, completion: @escaping (Bool) -> Void) {
+    func show(from controller: UIViewController, regularCrash: Bool = false, actions: Int = 0, completion: @escaping (Bool) -> Void) {
         guard Self.testEnabled || productionActive, pending == nil, !privacyBusy,
-              // No unverified or incompatible production ad unit can serve either new format.
-              Self.testEnabled,
               controller.viewIfLoaded?.window != nil, controller.presentedViewController == nil else {
             completion(false); return
+        }
+        if regularCrash && !Self.testEnabled {
+            guard ProductionAdPolicy.permitsRegularCrash(actions: actions, secondsSinceFullScreen: now - lastFullScreen),
+                  ConsentInformation.shared.canRequestAds, let cached = cachedCrash, now - cachedAt < 3000 else {
+                completion(false); warmCrash(); return
+            }
+            cachedCrash = nil
+            let deadline = now + 1.5
+            pending = completion
+            Task { @MainActor in
+                guard await self.productionAuthorized(), self.now <= deadline,
+                      ConsentInformation.shared.canRequestAds, self.pending != nil,
+                      controller.viewIfLoaded?.window != nil, controller.presentedViewController == nil,
+                      UIApplication.shared.applicationState == .active else { self.finish(false); return }
+                self.crashAd = cached
+                cached.fullScreenContentDelegate = self
+                cached.present(from: controller)
+            }
+            return
         }
         pending = completion
         earned = false
@@ -176,23 +241,9 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
                     self.finish(false); return
                 }
             }
-            if !self.started {
-                // General-rated, non-personalized ads. Production also applies
-                // explicit child-protective treatment before SDK initialization.
-                let config = MobileAds.shared.requestConfiguration
-                config.maxAdContentRating = GADMaxAdContentRating.general
-                config.publisherPrivacyPersonalizationState = .disabled
-                if !Self.testEnabled {
-                    config.ageRestrictedTreatment = .child
-                    config.coarseLocationCollectionEnabled = false
-                    config.setPublisherFirstPartyIDEnabled(false)
-                }
-                _ = await MobileAds.shared.start()
-                self.started = true
-                // SDK initialization can suspend; refresh the gate before loading.
-                if !Self.testEnabled {
-                    guard await self.productionAuthorized() else { self.finish(false); return }
-                }
+            guard await self.startSDK() else { self.finish(false); return }
+            if !Self.testEnabled {
+                guard await self.productionAuthorized() else { self.finish(false); return }
             }
             guard self.pending != nil, ConsentInformation.shared.canRequestAds else {
                 self.finish(false); return
@@ -207,27 +258,32 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
                     self.qaLog.notice("Google demo regular crash ad loaded")
                     ad.present(from: controller)
                 } else {
-                    let ad = try await RewardedAd.load(with: Self.demoUnit, request: Request())
+                    let unit = Self.testEnabled ? Self.demoUnit : ProductionAdPolicy.productionUnit
+                    let ad = try await RewardedAd.load(with: unit, request: Request())
+                    if !Self.testEnabled {
+                        guard await self.productionAuthorized(), ConsentInformation.shared.canRequestAds else { self.finish(false); return }
+                    }
                     guard self.pending != nil, controller.viewIfLoaded?.window != nil,
                           controller.presentedViewController == nil else { self.finish(false); return }
                     self.ad = ad
                     ad.fullScreenContentDelegate = self
-                    self.qaLog.notice("Google demo optional rewarded ad loaded")
+                    if Self.testEnabled { self.qaLog.notice("Google demo optional rewarded ad loaded") }
                     ad.present(from: controller) { [weak self] in
                         guard let self, self.ad === ad, self.pending != nil else { return }
                         self.earned = true
-                        self.qaLog.notice("Google demo SDK earned-reward callback")
+                        if Self.testEnabled { self.qaLog.notice("Google demo SDK earned-reward callback") }
                     }
                 }
             } catch { if Self.testEnabled { self.qaLog.notice("Google demo ad load failed") }; self.finish(false) }
         }
     }
 
-    func adWillPresentFullScreenContent(_ ad: FullScreenPresentingAd) { if Self.testEnabled { qaLog.notice("Google demo ad will present") } }
+    func adWillPresentFullScreenContent(_ ad: FullScreenPresentingAd) { lastFullScreen = now; if Self.testEnabled { qaLog.notice("Google demo ad will present") } }
     func adDidDismissFullScreenContent(_ ad: FullScreenPresentingAd) {
-        if let current = crashAd, current === (ad as AnyObject), pending != nil { finish(true); return }
+        if let current = crashAd, current === (ad as AnyObject), pending != nil { lastFullScreen = now; finish(true); return }
         guard let current = self.ad, current === (ad as AnyObject), pending != nil else { return }
         if Self.testEnabled { qaLog.notice("Google demo ad dismissed; earned=\(self.earned, privacy: .public)") }
+        lastFullScreen = now
         finish(earned)
     }
     func ad(_ ad: FullScreenPresentingAd, didFailToPresentFullScreenContentWithError error: Error) {
@@ -242,5 +298,6 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
         crashAd = nil
         earned = false
         callback?(success)
+        warmCrash()
     }
 }
