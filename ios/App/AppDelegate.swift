@@ -64,6 +64,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     // Debug fixtures and live read-only QA cannot write production scores.
     // Only a release build on a physical device enables production POST.
     private var scoreMode: ScoreMode {
+        if RewardedAds.physicalQA { return .offline }
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-isolated-scores") { return .isolated }
         if ProcessInfo.processInfo.arguments.contains("-production-score-read-only") { return .liveReadOnly }
@@ -80,6 +81,10 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     // Keep only the pending campaign in a small atomic native file; all other
     // storage keys retain their existing behavior. QA data never shares this file.
     private var pendingURL: URL? {
+        if RewardedAds.physicalQA {
+            return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+                .appendingPathComponent("pending-campaign-physical-ad-qa.json")
+        }
         let name: String
         switch scoreMode {
         case .isolated: name = "pending-campaign-qa.json"
@@ -97,6 +102,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         "rto_daily_records_v1", "rto_orbit_livery_v1"
     ]
     private var retentionQA: Bool {
+        if RewardedAds.physicalQA { return true }
         #if DEBUG && targetEnvironment(simulator)
         return ProcessInfo.processInfo.arguments.contains("-retention-qa")
         #else
@@ -104,7 +110,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         #endif
     }
     private var gameSaveURL: URL? {
-        let name = retentionQA ? "game-save-retention-qa.json" : "game-save-v1.json"
+        let name = RewardedAds.physicalQA ? "game-save-physical-ad-qa.json" : (retentionQA ? "game-save-retention-qa.json" : "game-save-v1.json")
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent(name)
     }
@@ -378,8 +384,16 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         config.userContentController.addUserScript(WKUserScript(source: information,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true))
 
+        if RewardedAds.physicalQA {
+            let badge = """
+            (() => { const b = document.createElement('div'); b.textContent = 'PRIVATE AD QA • NO PUBLIC SCORES';
+              b.style.cssText = 'position:fixed;bottom:2px;left:0;right:0;text-align:center;font:10px sans-serif;color:white;background:#222;z-index:99999;pointer-events:none';
+              document.body.append(b); })();
+            """
+            config.userContentController.addUserScript(WKUserScript(source: badge, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
         if RewardedAds.testEnabled {
-            // Only the simulator demo bridge is present at document start.
+            // Only the demo bridge is present at document start.
             config.userContentController.addUserScript(WKUserScript(source: Self.adBridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         if RewardedAds.testEnabled || RewardedAds.productionBuildConfigured {
