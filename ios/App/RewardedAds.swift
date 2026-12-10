@@ -19,7 +19,23 @@ private final class AdActivationRedirectGuard: NSObject, URLSessionTaskDelegate,
 // required. Simulator QA uses Google's demo unit and cannot enter this path.
 @MainActor
 final class RewardedAds: NSObject, FullScreenContentDelegate {
+    static var physicalQA: Bool {
+        #if RTO_PHYSICAL_AD_QA && !targetEnvironment(simulator)
+        return true
+        #else
+        return false
+        #endif
+    }
     static var testEnabled: Bool {
+        if physicalQA {
+            let info = Bundle.main.infoDictionary ?? [:]
+            return info["GADApplicationIdentifier"] as? String == "ca-app-pub-3940256099942544~1458002511"
+                && info["RTOProductionRewardedEnabled"] as? Bool == false
+                && info["RTOProductionInterstitialUnitVerified"] as? Bool == false
+                && info["RTOProductionCrashFormatsVerified"] as? Bool == false
+                && info["RTOProductionRewardedUnit"] as? String == Self.demoUnit
+                && info["RTOProductionCrashUnit"] as? String == Self.demoCrashUnit
+        }
         #if DEBUG && targetEnvironment(simulator)
         let args = ProcessInfo.processInfo.arguments
         return args.contains("-rewarded-ad-qa") && args.contains("-retention-qa")
@@ -29,6 +45,7 @@ final class RewardedAds: NSObject, FullScreenContentDelegate {
         #endif
     }
     static var productionBuildConfigured: Bool {
+        if physicalQA { return false }
         #if !DEBUG && !targetEnvironment(simulator)
         let info = Bundle.main.infoDictionary ?? [:]
         // Both exact format-specific units and the owner-protected distribution
