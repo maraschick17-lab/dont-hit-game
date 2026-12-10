@@ -46,12 +46,17 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     private let impact = UIImpactFeedbackGenerator(style: .medium)
     private let rewardedAds = RewardedAds()
     private static let adBridge = """
-    if (!window.rushNativeRewarded) Object.defineProperty(window, 'rushNativeRewarded', {value:Object.freeze({
+    if (!window.rushNativeRewarded) (() => {
+      let actions=0;
+      const count=event=>{if(event.isTrusted)actions=Math.min(2,actions+1)};
+      window.addEventListener('pointerdown',count,{capture:true});
+      window.addEventListener('keydown',count,{capture:true});
+      Object.defineProperty(window, 'rushNativeRewarded', {value:Object.freeze({
       showFuel:()=>window.webkit.messageHandlers.rewardedFuel.postMessage({}),
-      showCrash:()=>window.webkit.messageHandlers.regularCrashAd.postMessage({}),
+      showCrash:async()=>{const shown=await window.webkit.messageHandlers.regularCrashAd.postMessage({actions});if(shown===true)actions=0;return shown},
       privacy:()=>window.webkit.messageHandlers.rewardedPrivacy.postMessage({}),
       privacyRequired:()=>window.webkit.messageHandlers.rewardedPrivacyStatus.postMessage({})
-    })});
+    })});})();
     """
 
     private enum ScoreMode: String { case offline, isolated, liveReadOnly, live }
@@ -448,7 +453,8 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             } else if message.name == "rewardedPrivacy" {
                 rewardedAds.privacy(from: self) { ok in replyHandler(ok, nil) }
             } else {
-                rewardedAds.show(from: self, regularCrash: message.name == "regularCrashAd") { result in replyHandler(result, nil) }
+                let actions = (message.body as? [String: Any])?["actions"] as? Int ?? 0
+                rewardedAds.show(from: self, regularCrash: message.name == "regularCrashAd", actions: min(2, max(0, actions))) { result in replyHandler(result, nil) }
             }
             return
         }
