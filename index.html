@@ -347,56 +347,50 @@ function drawOrbit(){
 function orbitLoop(now){if(!running||!endless)return;syncPauseButton();if(networkPaused||manualPaused){last=now;frameRequest=requestAnimationFrame(orbitLoop);return}let dt=Math.max(0,Math.min((now-last)/1000,.04));last=now;playerPos+=(targetPos-playerPos)*(1-Math.exp(-22*dt));playerY+=(targetY-playerY)*(1-Math.exp(-22*dt));let reason=orbitStep(dt);engineUpdate();hudScore.textContent='ORBIT · '+Math.floor(endless.score);hudCoins.textContent='DESTROYED '+endless.destroyed;hudBest.textContent=Math.floor(endless.distance)+' DIST';drawOrbit();if(reason){finishOrbit(reason);return}frameRequest=requestAnimationFrame(orbitLoop)}
 function finishOrbit(reason){running=false;syncPauseButton();engineStop();rememberOrbit();const e=endless,r=orbitRecords(),next=ORBIT_DESTINATIONS[e.region+1],nextAt=next?next.at:e.distance<520?520:520+90*(Math.floor((e.distance-520)/90)+1),goal=(next?next.name:orbitLabel(e.region,nextAt))+' · '+Math.ceil(nextAt-e.distance)+' units to go';if(reason!=='OUT OF FUEL')crashSound();box.innerHTML='<h1>'+reason+'</h1><p>'+e.label+' · '+Math.floor(e.distance)+' travel units</p><p>'+Math.floor(e.time)+'s survival · '+e.destroyed+' asteroids destroyed</p><p class="record-detail">Personal best: '+r.distance+' units · '+r.seconds+'s · '+r.destroyed+' destroyed</p><p class="record-detail">Next destination: '+goal+'</p><p class="record-detail">'+(nextOrbitLivery()?'Next cosmetic: '+nextOrbitLivery().name+' · '+Math.max(0,nextOrbitLivery().at-Math.floor(e.distance))+' units to earn':'All orbit liveries unlocked')+'</p><button id="endless">FLY AGAIN ∞</button><button class="alt" id="orbitHome">STANDARD CAMPAIGN</button><button class="alt" id="orbitGarage">ORBIT COLLECTION</button><small>'+(e.assisted?'Assisted flight — not eligible for personal records or cosmetic milestones.':'Endless records are saved on this device.')+'</small>';box.querySelector('#endless').onclick=startEndless;box.querySelector('#orbitHome').onclick=start;box.querySelector('#orbitGarage').onclick=orbitCollection;panel.style.display='flex';e.opportunity={pending:false,earned:false,used:false};if(reason==='OUT OF FUEL')offerRewardedFuel(e);else offerOrbitCrashRecovery(e);}
 
-// One continuation per real incident. A new incident may offer another ad.
-// Only an SDK-earned reward grants recovery. A fresh restart remains free.
+// One ordinary ad opportunity per incident; optional recovery is separate.
+// A reward is granted only by the rewarded SDK callback. The normal replay is free.
 function offerRunContinuation({id,label,opportunity,valid,grant,resume}){
  if(opportunity.pending||opportunity.earned||opportunity.used||!window.rushNativeRewarded)return;
+ const bridge=window.rushNativeRewarded;
  const b=document.createElement('button');b.id=id;b.textContent=label;
- const skip=document.createElement('button');skip.className='alt';skip.id='skipCrashAd';skip.textContent='SKIP AD · FREE RESTART AVAILABLE';
  const status=document.createElement('p');status.setAttribute('role','status');status.className='record-detail';
- const intro=document.createElement('p');intro.className='record-detail';intro.textContent='AD BREAK: Earn this recovery by completing the ad. Skip for a free restart.';
- const title=box.querySelector('h1');if(title)title.after(intro,skip,b,status);else box.append(intro,skip,b,status);
+ const title=box.querySelector('h1');if(title)title.after(b,status);else box.append(b,status);
  box.scrollTop=0;
- let remaining=5000,previous=performance.now(),timer=null;
- const stopTimer=()=>{if(timer!==null){clearInterval(timer);timer=null}};
  const validScreen=()=>!running&&b.isConnected&&valid()&&!opportunity.used;
  const ready=()=>validScreen()&&!networkTask&&panel.style.display==='flex'&&document.visibilityState==='visible';
  const doResume=()=>gateStart(()=>{
   if(running||!b.isConnected||!valid()||opportunity.used||!opportunity.earned)return;
   opportunity.used=true;resume();
  });
- const runAd=async()=>{
-  if(!ready()||opportunity.pending||opportunity.earned)return;
-  stopTimer();opportunity.pending=true;b.disabled=true;skip.disabled=true;status.textContent='Loading ad…';
-  const choices=[...box.querySelectorAll('button')].filter(x=>x!==b&&x!==skip),prior=choices.map(x=>x.disabled);
-  choices.forEach(x=>x.disabled=true);
-  let earned=false;
-  try{earned=(await window.rushNativeRewarded.showFuel())===true}catch{}
-  opportunity.pending=false;choices.forEach((x,i)=>x.disabled=prior[i]);
-  if(!validScreen())return;
-  skip.disabled=false;
-  if(!earned){b.disabled=false;status.textContent='No reward earned. Retry or start a new run for free.';return}
-  opportunity.earned=true;grant();skip.hidden=true;intro.hidden=true;
-  status.textContent='Recovery earned. Reconnect if necessary to resume.';
-  b.textContent=id==='rewardedFuel'?'RESUME ASSISTED FLIGHT':'RESUME ASSISTED RUN';b.disabled=false;b.onclick=doResume;
+ const withAd=async(fn)=>{
+  opportunity.pending=true;const choices=[...box.querySelectorAll('button')],prior=choices.map(x=>x.disabled);
+  choices.forEach(x=>x.disabled=true);status.textContent='Loading ad…';
+  let result=false;try{result=(await fn())===true}catch{}
+  opportunity.pending=false;choices.forEach((x,i)=>x.disabled=prior[i]);return result;
  };
- b.onclick=runAd;
- skip.onclick=()=>{stopTimer();skip.hidden=true;status.textContent='Ad skipped. Start a new run for free, or choose to watch.'};
- for(const choice of box.querySelectorAll('button')){
-  if(choice!==b&&choice!==skip)choice.addEventListener('click',stopTimer,{once:true});
- }
- status.textContent='Ad starts in 5 seconds. You can skip.';
- timer=setInterval(()=>{
-  const now=performance.now(),dt=Math.min(250,Math.max(0,now-previous));previous=now;
-  if(!validScreen()){stopTimer();return}
-  if(!ready())return;
-  const bounds=skip.getBoundingClientRect();
-  if(bounds.height<=0||bounds.top<0||bounds.bottom>window.innerHeight)return;
-  remaining-=dt;
-  if(remaining<=0){stopTimer();void runAd();return}
-  const message='Ad starts in '+Math.ceil(remaining/1000)+' seconds. You can skip.';
-  if(status.textContent!==message)status.textContent=message;
- },200);
+ const runReward=async()=>{
+  if(!ready()||opportunity.pending||opportunity.earned)return;
+  const earned=await withAd(()=>bridge.showFuel());
+  if(!validScreen())return;
+  if(!earned){status.textContent='No recovery earned. You can retry or start a new run.';return}
+  opportunity.earned=true;grant();
+  status.textContent='Recovery earned. Reconnect if necessary to resume.';
+  b.textContent=id==='rewardedFuel'?'RESUME ASSISTED FLIGHT':'RESUME ASSISTED RUN';b.onclick=doResume;
+ };
+ b.onclick=runReward;
+ if(typeof bridge.showCrash!=='function')return;
+ // Wait until the crash animation is finished and the result screen is foregrounded.
+ // Cancel when any navigation replaces this screen. No reward for a regular ad.
+ let timer=null;
+ const stop=()=>{if(timer!==null){clearInterval(timer);timer=null}};
+ for(const choice of box.querySelectorAll('button'))choice.addEventListener('click',stop,{once:true});
+ timer=setInterval(async()=>{
+  if(!validScreen()){stop();return}
+  if(!ready()||opportunity.pending)return;
+  stop();if(opportunity.crashAdAttempted)return;opportunity.crashAdAttempted=true;
+  await withAd(()=>bridge.showCrash());
+  if(validScreen())status.textContent='';
+ },100);
 }
 function resumeOrbit(e){
  playerPos=targetPos=Math.max(0,Math.min(2,Math.round(playerPos)));
