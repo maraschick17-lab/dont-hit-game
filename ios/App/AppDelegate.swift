@@ -48,6 +48,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     private static let adBridge = """
     if (!window.rushNativeRewarded) Object.defineProperty(window, 'rushNativeRewarded', {value:Object.freeze({
       showFuel:()=>window.webkit.messageHandlers.rewardedFuel.postMessage({}),
+      showCrash:()=>window.webkit.messageHandlers.regularCrashAd.postMessage({}),
       privacy:()=>window.webkit.messageHandlers.rewardedPrivacy.postMessage({}),
       privacyRequired:()=>window.webkit.messageHandlers.rewardedPrivacyStatus.postMessage({})
     })});
@@ -308,7 +309,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
               'Settings, unlocks, liveries and personal records are saved on this device. A pending leaderboard submission can remain on the device for retry.',
               'Posting a standard campaign finish is optional. If you post, your racer initials, random run ID and four stage scores and times are sent to the score service. The public leaderboard shows initials, total points and elapsed time. Do not enter real names or identifying information.',
               'The score service retains submitted score information for ranking and duplicate prevention. Hosting services process connection information. Deleting the app or clearing local data does not delete a published score.',
-              'The browser version has no ads. When enabled, the iPhone app offers a skippable Google rewarded interstitial after a crash or fuel depletion, plus consent tools. These can process connection information and consent choices at launch, device identifiers, approximate location, ad interactions and diagnostics. Ad viewing and tracking permission are never required to play. See the full privacy policy for details and choices.'
+              'The browser version has no ads. When enabled, the iPhone app may display a dismissible Google interstitial after a crash or fuel depletion, and offers optional rewarded recovery and consent tools. These can process connection information and consent choices at launch, device identifiers, approximate location, ad interactions and diagnostics. Ad viewing and tracking permission are never required to play. See the full privacy policy for details and choices.'
             ],
             'SUPPORT': [
               'Connect to Wi-Fi or cellular internet to play. If the game pauses for a connection problem, reconnect and choose Retry Connection.',
@@ -378,6 +379,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         }
         if RewardedAds.testEnabled || RewardedAds.productionBuildConfigured {
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rewardedFuel")
+            config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "regularCrashAd")
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rewardedPrivacy")
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rewardedPrivacyStatus")
         }
@@ -434,7 +436,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
-        if ["rewardedFuel", "rewardedPrivacy", "rewardedPrivacyStatus"].contains(message.name) {
+        if ["rewardedFuel", "regularCrashAd", "rewardedPrivacy", "rewardedPrivacyStatus"].contains(message.name) {
             let demoAllowed = RewardedAds.testEnabled && retentionQA && scoreMode == .offline
             let productionAllowed = rewardedAds.productionActive && !retentionQA && scoreMode == .live
             guard demoAllowed || productionAllowed,
@@ -446,7 +448,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             } else if message.name == "rewardedPrivacy" {
                 rewardedAds.privacy(from: self) { ok in replyHandler(ok, nil) }
             } else {
-                rewardedAds.show(from: self) { earned in replyHandler(earned, nil) }
+                rewardedAds.show(from: self, regularCrash: message.name == "regularCrashAd") { result in replyHandler(result, nil) }
             }
             return
         }
