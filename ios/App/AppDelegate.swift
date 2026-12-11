@@ -46,11 +46,17 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     private let impact = UIImpactFeedbackGenerator(style: .medium)
     private let rewardedAds = RewardedAds()
     private static let adBridge = """
-    if (!window.rushNativeRewarded) Object.defineProperty(window, 'rushNativeRewarded', {value:Object.freeze({
+    if (!window.rushNativeRewarded) (() => {
+      let actions=0;
+      const count=event=>{if(event.isTrusted)actions=Math.min(2,actions+1)};
+      window.addEventListener('pointerdown',count,{capture:true});
+      window.addEventListener('keydown',count,{capture:true});
+      Object.defineProperty(window, 'rushNativeRewarded', {value:Object.freeze({
       showFuel:()=>window.webkit.messageHandlers.rewardedFuel.postMessage({}),
+      showCrash:async()=>{const shown=await window.webkit.messageHandlers.regularCrashAd.postMessage({actions});if(shown===true)actions=0;return shown},
       privacy:()=>window.webkit.messageHandlers.rewardedPrivacy.postMessage({}),
       privacyRequired:()=>window.webkit.messageHandlers.rewardedPrivacyStatus.postMessage({})
-    })});
+    })});})();
     """
 
     private enum ScoreMode: String { case offline, isolated, liveReadOnly, live }
@@ -308,13 +314,13 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
               'Settings, unlocks, liveries and personal records are saved on this device. A pending leaderboard submission can remain on the device for retry.',
               'Posting a standard campaign finish is optional. If you post, your racer initials, random run ID and four stage scores and times are sent to the score service. The public leaderboard shows initials, total points and elapsed time. Do not enter real names or identifying information.',
               'The score service retains submitted score information for ranking and duplicate prevention. Hosting services process connection information. Deleting the app or clearing local data does not delete a published score.',
-              'The browser version has no ads. The iPhone app includes optional Google advertising and consent tools when enabled. These can process connection information and consent choices at launch, device identifiers, approximate location, ad interactions and diagnostics. Ad viewing and tracking permission are never required to play. See the full privacy policy for details and choices.'
+              'The browser version has no ads. When enabled, the iPhone app may display a dismissible Google interstitial after a crash or fuel depletion, and offers optional rewarded recovery and consent tools. These can process connection information and consent choices at launch, device identifiers, approximate location, ad interactions and diagnostics. Ordinary ads can be dismissed; rewarded-ad completion and tracking permission are never required to play. See the full privacy policy for details and choices.'
             ],
             'SUPPORT': [
               'Connect to Wi-Fi or cellular internet to play. If the game pauses for a connection problem, reconnect and choose Retry Connection.',
               'If a leaderboard submission fails, retry the saved finish from the leaderboard, or explicitly discard it on this device. Discarding a retry does not delete an already published score.',
               'For score concerns, record the racer initials, points and elapsed time. For technical issues, record the device model, iOS version, game version and what happened. Never send passwords or payment information.',
-              'Contact mm17studios@outlook.com for technical help, privacy requests or score reports. We may need to verify ownership before removing a score.'
+              'Contact mm17studios@outlook.com for technical help, privacy requests or score reports. We may need to verify ownership before removing a score. Report inappropriate or age-inappropriate ads using the button below; describe the ad and approximate time without sharing private information.'
             ]
           };
           let opener;
@@ -329,6 +335,11 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             link.textContent=name==='PRIVACY'?'OPEN FULL PRIVACY POLICY':'OPEN SUPPORT & REPORTS';
             link.onclick=()=>window.webkit.messageHandlers.openInfo.postMessage(name);
             body.append(link);
+            if(name==='SUPPORT'){
+              const report=document.createElement('button');report.type='button';report.className='alt';report.textContent='REPORT INAPPROPRIATE AD';
+              report.onclick=()=>window.webkit.messageHandlers.openInfo.postMessage('REPORT_AD');
+              body.append(report);
+            }
             if(name==='PRIVACY' && window.rushNativeRewarded){
               const button=document.createElement('button');button.type='button';button.textContent='AD PRIVACY OPTIONS';
               button.hidden=true;
@@ -373,6 +384,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         }
         if RewardedAds.testEnabled || RewardedAds.productionBuildConfigured {
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rewardedFuel")
+            config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "regularCrashAd")
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rewardedPrivacy")
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "rewardedPrivacyStatus")
         }
@@ -429,7 +441,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
-        if ["rewardedFuel", "rewardedPrivacy", "rewardedPrivacyStatus"].contains(message.name) {
+        if ["rewardedFuel", "regularCrashAd", "rewardedPrivacy", "rewardedPrivacyStatus"].contains(message.name) {
             let demoAllowed = RewardedAds.testEnabled && retentionQA && scoreMode == .offline
             let productionAllowed = rewardedAds.productionActive && !retentionQA && scoreMode == .live
             guard demoAllowed || productionAllowed,
@@ -441,7 +453,8 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
             } else if message.name == "rewardedPrivacy" {
                 rewardedAds.privacy(from: self) { ok in replyHandler(ok, nil) }
             } else {
-                rewardedAds.show(from: self) { earned in replyHandler(earned, nil) }
+                let actions = (message.body as? [String: Any])?["actions"] as? Int ?? 0
+                rewardedAds.show(from: self, regularCrash: message.name == "regularCrashAd", actions: min(2, max(0, actions))) { result in replyHandler(result, nil) }
             }
             return
         }
@@ -617,6 +630,18 @@ final class GameController: UIViewController, WKNavigationDelegate, WKScriptMess
         guard message.frameInfo.isMainFrame, message.frameInfo.request.url == gameURL,
               let event = message.body as? String else { return }
         if message.name == "openInfo" {
+            if event == "REPORT_AD" {
+                // Open a user-controlled email draft only. If no mail app is
+                // configured, the existing support page provides contact details.
+                if let mail = URL(string: "mailto:mm17studios@outlook.com?subject=Rush%20to%20Orbit%20ad%20report") {
+                    UIApplication.shared.open(mail, options: [:]) { opened in
+                        if !opened, let support = URL(string: "https://dont-hit-game.onrender.com/support.html") {
+                            UIApplication.shared.open(support)
+                        }
+                    }
+                }
+                return
+            }
             let path: String
             switch event {
             case "PRIVACY": path = "privacy.html"

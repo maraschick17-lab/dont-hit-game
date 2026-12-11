@@ -47,7 +47,10 @@ targets:
         GADApplicationIdentifier: "$(RTO_ADMOB_APP_ID)"
         GADDelayAppMeasurementInit: true
         RTOProductionRewardedUnit: "ca-app-pub-8693607094016406/1602792363"
+        RTOProductionCrashUnit: "ca-app-pub-8693607094016406/4684879568"
+        RTOProductionCrashFormatsVerified: false
         RTOProductionRewardedEnabled: false
+        RTOProductionInterstitialUnitVerified: false
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         UILaunchScreen: {}

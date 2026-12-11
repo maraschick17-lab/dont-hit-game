@@ -65,6 +65,9 @@ jobs:
           assert info['GADApplicationIdentifier']=='ca-app-pub-8693607094016406~7461302905'
           assert info['RTOProductionRewardedUnit']=='ca-app-pub-8693607094016406/1602792363'
           assert info['RTOProductionRewardedEnabled'] is True
+          assert info['RTOProductionInterstitialUnitVerified'] is True
+          assert info['RTOProductionCrashFormatsVerified'] is True
+          assert info['RTOProductionCrashUnit']=='ca-app-pub-8693607094016406/4684879568'
           assert info['GADDelayAppMeasurementInit'] is True
           assert not list(app.rglob('*.xctest'))
           meta=plistlib.loads((archive/'Info.plist').read_bytes())

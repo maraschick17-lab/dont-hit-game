@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(git rev-parse --show-toplevel)"
-[[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/engineering/v423-native-rewarded-ads ]] || { echo 'Refusing non-manual or wrong-branch signing' >&2; exit 2; }
+[[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/engineering/v424-rewarded-progression-release ]] || { echo 'Refusing non-manual or wrong-branch signing' >&2; exit 2; }
 # Refuse to use signing assets until the public policy and support gates are approved.
 python3 ios/release/verify-release-gates.py "${BUILD_NUMBER:-}"
 printf '%s\n' 'rush-to-orbit-ads-v1:disabled' | cmp - ad-activation.txt
@@ -74,6 +74,10 @@ codesign --verify --deep --strict "$app"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" == 4.23 ]]
 for asset in index.html leaderboard.js manifest.webmanifest icon.svg reachability.txt; do cmp "$asset" "$app/Web/$asset"; done
 [[ "$(/usr/libexec/PlistBuddy -c 'Print RTOProductionRewardedEnabled' "$app/Info.plist")" == true ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print RTOProductionInterstitialUnitVerified' "$app/Info.plist")" == true ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print RTOProductionCrashFormatsVerified' "$app/Info.plist")" == true ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print RTOProductionCrashUnit' "$app/Info.plist")" == ca-app-pub-8693607094016406/4684879568 ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print RTOProductionRewardedUnit' "$app/Info.plist")" == ca-app-pub-8693607094016406/1602792363 ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print GADDelayAppMeasurementInit' "$app/Info.plist")" == true ]]
 test -s "$app/Assets.car"
 python3 - "$tmp/export.plist" "$fingerprint" "$profile_name" <<'PY'

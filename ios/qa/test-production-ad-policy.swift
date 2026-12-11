@@ -7,11 +7,14 @@ struct GateTests {
         for enabled in [false, true] {
             for physical in [false, true] {
                 precondition(p.permitsBuild(enabled: enabled, physicalRelease: physical,
-                    application: p.applicationID, unit: p.productionUnit) == (enabled && physical))
+                    application: p.applicationID, unit: p.productionUnit, crashUnit: p.productionCrashUnit) == (enabled && physical))
             }
         }
-        precondition(!p.permitsBuild(enabled: true, physicalRelease: true, application: "demo", unit: p.productionUnit))
-        precondition(!p.permitsBuild(enabled: true, physicalRelease: true, application: p.applicationID, unit: "demo"))
+        precondition(!p.permitsBuild(enabled: true, physicalRelease: true, application: "demo", unit: p.productionUnit, crashUnit: p.productionCrashUnit))
+        precondition(!p.permitsBuild(enabled: true, physicalRelease: true, application: p.applicationID, unit: "demo", crashUnit: p.productionCrashUnit))
+        precondition(!p.permitsBuild(enabled: true, physicalRelease: true, application: p.applicationID, unit: p.productionUnit, crashUnit: "demo"))
+        precondition(!p.permitsBuild(enabled: true, physicalRelease: true, application: p.applicationID, unit: p.productionCrashUnit, crashUnit: p.productionUnit))
+        for actions in 0...3 { for seconds in [0.0, 59.9, 60.0, 61.0] { precondition(p.permitsRegularCrash(actions: actions, secondsSinceFullScreen: seconds) == (actions >= 2 && seconds >= 60)) } }
         for verified in [false, true] {
             for production in [false, true] {
                 precondition(p.permitsIdentity(verified: verified, production: production, bundle: p.bundleID, appID: p.storeID) == (verified && production))
